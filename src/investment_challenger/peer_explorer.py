@@ -1,0 +1,123 @@
+"""Inline Orbis explorer backed by verified local cohort membership."""
+import os
+from pathlib import Path
+import re
+
+import streamlit as st
+
+from .config import MIN_PEERS
+from .orbis_members import OrbisMembers
+from .orbis_windows import MASTER
+
+ROOT = Path(__file__).resolve().parents[2]
+CATALOG = ROOT/'data/processed/orbis_peers.json'
+CPI = ROOT/'config/cpi.json'
+LOOKUP_CODE = tuple(Path(__file__).with_name(name) for name in ('orbis_members.py','orbis_windows.py'))
+RELATED_METRICS = {'growth': ('growth', 'real_growth'), 'margin': ('margin', 'margin_change')}
+
+
+class CohortMismatch(ValueError):
+    """Local source records do not reproduce the saved benchmark cohort."""
+
+
+def selected_cohorts(review, metric=None):
+    for peer in review.get('peers',[]):
+        if ((peer.get('Valid peers') or 0) >= MIN_PEERS
+                and (metric is None or peer['Key'] in RELATED_METRICS.get(metric,(metric,)))):
+            yield peer
+
+
+def explorer_rows(review, metric=None):
+    rows = []
+    for peer in selected_cohorts(review,metric):
+        cuts = {
+            p:float(v) for p,v in re.findall(r'(P\d+):\s*(-?\d+(?:\.\d+)?)',
+                                             peer.get('Standard percentiles',''))
+        }
+        cuts.update(peer.get('Distribution') or {})
+        rows.append({
+            'Metric':peer['Assumption'],'NACE or related group':peer.get('Group'),
+            'Industry':peer.get('Industry description'),
+            'Starting revenue band':peer.get('Selected revenue bands') or peer.get('Size'),
+            'Historical period':peer.get('Benchmark period') or peer.get('Period'),
+            'Accounting basis':peer.get('Comparison basis'),
+            'Price basis':'Real' if peer['Key']=='real_growth' else 'Nominal',
+            'Comparison':peer.get('Accounting comparability'),
+            'Fallback level':peer.get('Fallback level'),
+            'Level':peer.get('Level'),
+            'Revenue composition':peer.get('Revenue composition'),
+            'Source':peer.get('Source'),
+            'Companies':peer['Valid peers'],
+            **{p:cuts.get(p) for p in ('P25','P50','P75','P90','P10')},
+        })
+    return rows
+
+
+@st.cache_resource(max_entries=1,show_spinner=False)
+def local_members(master, catalog, cpi, versions):
+    return OrbisMembers(master,catalog,cpi)
+
+
+@st.cache_data(max_entries=32,show_spinner=False)
+def member_table(master, catalog, cpi, versions, peer):
+    details = local_members(master,catalog,cpi,versions).lookup(peer)
+    if details is None:
+        # Streamlit caches successful returns. A failed verification must be retryable.
+        raise CohortMismatch
+    return details
+
+
+def show_peer_distribution(candidates, peers):
+    if st.get_option('server.address') not in ('127.0.0.1','localhost','::1'):
+        st.caption('Named Orbis records are available when the application runs on localhost.')
+        st.dataframe(candidates,hide_index=True,width='stretch')
+        return
+    master = Path(os.environ.get('IC_ORBIS_MASTER',str(Path.home()/'Downloads'/MASTER))).expanduser()
+    files = (master,CATALOG,CPI)
+    if not master.is_file():
+        st.caption('The local Orbis master is unavailable. Set IC_ORBIS_MASTER to the original master CSV.')
+        st.dataframe(candidates,hide_index=True,width='stretch')
+        return
+    # The cache decorators track these wrappers, so include the imported lookup code too.
+    try:
+        versions = tuple((file.st_mtime_ns,file.st_size)
+                         for file in (path.stat() for path in (*files,*LOOKUP_CODE)))
+    except OSError:
+        st.caption('Named peers unavailable from local Orbis. A lookup file could not be opened.')
+        st.dataframe(candidates,hide_index=True,width='stretch')
+        return
+    labels = [f"{c['Metric']} · {c['Historical period']} · {c['Accounting basis']} · {c['Companies']} peers"
+              for c in candidates]
+    containers = st.tabs(labels) if len(labels)>1 else [st.container()]
+    for container, label, candidate, peer in zip(containers,labels,candidates,peers):
+        with container:
+            st.caption((label+' · ' if len(labels)==1 else '') + f"{candidate['Price basis']} · "
+                       f"{candidate['NACE or related group']} · €{candidate['Starting revenue band']} · "
+                       f"{candidate['Fallback level']}")
+            if candidate['Comparison']=='Indicative':
+                st.caption(peer['Reason'])
+            cuts = [f'{p} {candidate[p]:.2f}' for p in ('P25','P50','P75','P90') if candidate[p] is not None]
+            st.caption(' · '.join(cuts))
+            try:
+                details = member_table(*files,versions,peer)
+            except CohortMismatch:
+                st.caption('Named peers unavailable from local Orbis. The source does not match the saved cohort.')
+                continue
+            except (OSError,ValueError,TypeError,KeyError) as error:
+                st.caption(f'The app could not open the local Orbis cohort ({type(error).__name__}).')
+                continue
+            st.caption('Each company is labelled with the closest of P25, P75 and P90 for this metric. '
+                       'Ties show all matching labels. Sort by a column heading or use the search icon.')
+            if not any(column.startswith('CAPEX ') for column in details):
+                st.caption('CAPEX is unavailable in this source for the selected cohort.')
+            year = candidate['Historical period'].split('–')[-1]
+            leading = ['Company name','Closest to','Benchmark observation',f'Revenue (€k) {year}',
+                       'Nominal revenue CAGR (%)',f'EBITDA (€k) {year}',f'EBITDA margin (%) {year}',
+                       f'Staff costs (€k) {year}',f'CAPEX (€k) {year}']
+            order = [column for column in leading if column in details]
+            order.extend(column for column in details if column not in order)
+            numbers = {column:st.column_config.NumberColumn(format='%.2f') for column in details
+                       if details[column].dtype.kind in ('i','f')}
+            st.dataframe(details,hide_index=True,width='stretch',height=280,
+                         column_order=order,
+                         column_config={**numbers,'Company name':st.column_config.TextColumn(pinned=True)})

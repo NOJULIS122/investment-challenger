@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "investment-challenger"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dynamic = ["dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+investment_challenger = ["spreadsheet_assets/*"]
+
+[tool.pytest.ini_options]
+# Avoid a native readline crash in the existing macOS Conda Python 3.11.5.
+addopts = "-p no:capture"
+pythonpath = ["src"]
+testpaths = ["tests"]
