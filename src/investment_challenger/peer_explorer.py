@@ -6,6 +6,7 @@ import re
 import streamlit as st
 
 from .config import MIN_PEERS
+from .hosted_orbis import HOSTED_MASTER, runs_on_localhost
 from .orbis_members import OrbisMembers
 from .orbis_windows import MASTER
 
@@ -92,16 +93,15 @@ def member_table(master, catalog, cpi, versions, peer):
 
 
 def show_peer_distribution(candidates, peers):
-    if st.get_option('server.address') not in ('127.0.0.1','localhost','::1'):
-        st.caption('Named Orbis records are available when the application runs on localhost.')
-        st.dataframe(candidates,hide_index=True,width='stretch')
-        return
-    master = Path(os.environ.get('IC_ORBIS_MASTER',str(Path.home()/'Downloads'/MASTER))).expanduser()
-    files = (master,CATALOG,CPI)
+    local = runs_on_localhost()
+    master = (Path(os.environ.get('IC_ORBIS_MASTER',str(Path.home()/'Downloads'/MASTER))).expanduser()
+              if local else HOSTED_MASTER)
     if not master.is_file():
-        st.caption('The local Orbis master is unavailable. Set IC_ORBIS_MASTER to the original master CSV.')
+        st.caption('The local Orbis master is unavailable. Set IC_ORBIS_MASTER to the original master CSV.'
+                   if local else 'The benchmarks are available. An administrator can enable named peers by uploading the verified Orbis master.')
         st.dataframe(candidates,hide_index=True,width='stretch')
         return
+    files = (master,CATALOG,CPI)
     # The cache decorators track these wrappers, so include the imported lookup code too.
     try:
         versions = tuple((file.st_mtime_ns,file.st_size)
@@ -125,10 +125,10 @@ def show_peer_distribution(candidates, peers):
             try:
                 details = member_table(*files,versions,peer)
             except CohortMismatch:
-                st.caption('Named peers unavailable from local Orbis. The source does not match the saved cohort.')
+                st.caption('Named peers unavailable. The verified source does not match the saved cohort.')
                 continue
             except (OSError,ValueError,TypeError,KeyError) as error:
-                st.caption(f'The app could not open the local Orbis cohort ({type(error).__name__}).')
+                st.caption(f'The app could not open this Orbis cohort ({type(error).__name__}).')
                 continue
             st.caption('Each company is labelled with the closest of P25, P75 and P90 for this metric. '
                        'Ties show all matching labels. Sort by a column heading or use the search icon.')

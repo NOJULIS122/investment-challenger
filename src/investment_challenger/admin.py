@@ -6,8 +6,10 @@ import os
 import sqlite3
 
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 
 from .expert_ui import store
+from .hosted_orbis import HOSTED_MASTER, install_master, runs_on_localhost
 
 EXAMPLES = Path(__file__).resolve().parents[2] / 'examples'
 CASES = {letter: EXAMPLES / f'fictional-case-{letter.lower()}.xlsx' for letter in ('A','B')}
@@ -28,11 +30,32 @@ def admin_page():
     st.header('Research administration')
     key = os.environ.get('IC_ADMIN_KEY')
     if not key:
-        st.info('Set IC_ADMIN_KEY before launching the local server to enable researcher administration.')
+        try:
+            key = st.secrets.get('IC_ADMIN_KEY')
+        except StreamlitSecretNotFoundError:
+            pass
+    if not key:
+        st.info('Set IC_ADMIN_KEY in the server environment or Streamlit app secrets to enable researcher administration.')
         return
     supplied = st.text_input('Administrator key',type='password')
     if not compare_digest(supplied.encode(),key.encode()):
         return
+    if not runs_on_localhost():
+        with st.expander('Publish named Orbis peers'):
+            st.caption('Publishing makes company names and the peer financial columns visible to visitors in Stage 2.')
+            if HOSTED_MASTER.is_file():
+                st.success('The verified Orbis master is active.')
+            upload = st.file_uploader('Original Orbis master CSV',type=['csv'])
+            if st.button('Publish named peers',disabled=upload is None):
+                if upload is None:
+                    st.error('Choose the original verified Orbis master CSV.')
+                else:
+                    try:
+                        install_master(upload,HOSTED_MASTER)
+                    except (OSError,ValueError):
+                        st.error('Could not install this file. Check that it is the original verified Orbis master CSV.')
+                    else:
+                        st.success('Named peers are active for qualifying cohorts in Stage 2.')
     db = store()
     assignments(db, '')
     with st.form('new-participant',clear_on_submit=True):
