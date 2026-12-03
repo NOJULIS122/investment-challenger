@@ -236,7 +236,7 @@ def supplemental_cash_flow(review, availability):
 
 
 @st.fragment
-def assessment_table(case, expert, digest, db, first, review, second, deal=None):
+def assessment_table(case, expert, digest, db, first, review, second, deal=None, *, peer_review=None):
     availability = (review or {}).get('assessment_availability') or assessment_inputs(case)
     rows = [(metric,row) for metric,row in comparison_rows(case,first,review,second)
             if availability[metric]['Scored']]
@@ -245,9 +245,13 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None)
     availability = {**availability,**deal_flags}
     rows.extend(deal_rows)
     lookup = dict(rows)
+    if peer_review is None:
+        peer_review = review
     st.subheader('Investor assessment')
     if second:
         st.success('Final assessment saved. The BEFORE and AFTER answers are locked.')
+        if peer_review is not review:
+            st.caption('Peer panels use the catalog added after this assessment was saved.')
     else:
         st.caption('1 No concern · 2 Minor · 3 Moderate · 4 Serious · 5 Very serious · N/A Unable to assess.')
         if first:
@@ -362,7 +366,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None)
                 if first and metric_key=='downside':
                     scenario_details(case,deal,key)
                 if first:
-                    show_metric_peers(review,metric_key)
+                    show_metric_peers(peer_review,metric_key)
         shown_cash = first and supplemental_cash_flow(review,availability['cash_flow'])
         if first and not availability['nwc']['Scored'] and review.get('working_capital_review'):
             st.caption('Working capital review · Sales grow while the plan assumes zero additional trade working capital. '
@@ -376,7 +380,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None)
         if first:
             for title,metric_key,_ in GROUPS:
                 if metric_key not in lookup:
-                    show_metric_peers(review,metric_key,label=f'View peers · {title}')
+                    show_metric_peers(peer_review,metric_key,label=f'View peers · {title}')
         if second:
             return rows
         feedback = None

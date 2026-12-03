@@ -196,9 +196,17 @@ def render_app():
         st.caption('Your original answers are locked. Tool findings appear alongside them.')
     revealed = reveal(case,digest,expert,research,second) if first else None
     review = core_review(revealed) if revealed else None
+    peer_review = review
+    if second and review and CATALOG.is_file() and any(
+        'catalog is unavailable' in item.get('Reason','') for item in review['peers']
+    ):
+        # A completed cloud assessment can predate the catalog. Restore browsing
+        # against today's catalog without changing the saved results or ratings.
+        peer_review = analyse(case,digest,Thresholds(**review['thresholds']),CATALOG)
     if review:
         result_legend()
-    rows = assessment_table(case,expert,digest,db,first,review,second,(revealed or {}).get('deal'))
+    rows = assessment_table(case,expert,digest,db,first,review,second,(revealed or {}).get('deal'),
+                            peer_review=peer_review)
     if review:
         details(review)
     if second:
