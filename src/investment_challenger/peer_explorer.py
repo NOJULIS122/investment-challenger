@@ -14,6 +14,11 @@ CATALOG = ROOT/'data/processed/orbis_peers.json'
 CPI = ROOT/'config/cpi.json'
 LOOKUP_CODE = tuple(Path(__file__).with_name(name) for name in ('orbis_members.py','orbis_windows.py'))
 RELATED_METRICS = {'growth': ('growth', 'real_growth'), 'margin': ('margin', 'margin_change')}
+DEAL_PEER_NOTES = {
+    'adjusted_ebitda': 'This check uses the company’s adjustment bridge and supporting evidence.',
+    'asking_price': 'This check uses comparable deal or market multiples when available. Open Review asking price and comparables for details.',
+    'downside': 'This check compares the scenario with the investor’s return target.',
+}
 
 
 class CohortMismatch(ValueError):
@@ -51,6 +56,25 @@ def explorer_rows(review, metric=None):
             **{p:cuts.get(p) for p in ('P25','P50','P75','P90','P10')},
         })
     return rows
+
+
+def show_metric_peers(review, metric, *, label='View peers'):
+    """Keep the Stage 2 peer entry point visible even without a distribution."""
+    cohorts = explorer_rows(review,metric)
+    if cohorts:
+        with st.expander(f"{label} ({cohorts[0]['Companies']})"):
+            show_peer_distribution(cohorts,selected_cohorts(review,metric))
+        return
+    with st.expander(label):
+        if metric in DEAL_PEER_NOTES:
+            st.caption(DEAL_PEER_NOTES[metric])
+            return
+        st.caption('No qualifying peer benchmark for this check.')
+        related = RELATED_METRICS.get(metric,(metric,))
+        reasons = dict.fromkeys(peer['Reason'] for peer in review.get('peers',[])
+                                if peer['Key'] in related and peer.get('Reason'))
+        for reason in reasons:
+            st.caption(reason)
 
 
 @st.cache_resource(max_entries=1,show_spinner=False)

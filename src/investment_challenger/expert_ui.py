@@ -10,7 +10,7 @@ from .data_validation import validate_numbers
 from .deal_review import deal_results
 from .deal_ui import adjusted_details, price_details, scenario_details
 from .evaluation import EvaluationStore
-from .peer_explorer import explorer_rows, selected_cohorts, show_peer_distribution
+from .peer_explorer import show_metric_peers
 from .text import WORKFLOW as W
 from .workbook_review import MEASURES, assessment_inputs, financial_metrics
 
@@ -352,7 +352,6 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None)
         for number,(title,metric_key,check_name) in enumerate((*GROUPS,*DEAL_GROUPS),1):
             if metric_key not in lookup:
                 continue
-            cohorts = explorer_rows(review,metric_key) if first else []
             check = checks.get(check_name,{})
             with st.container(key=f'{key}-row-{metric_key}',gap='small'):
                 metric(metric_key,f'{number:02d} · {title}',st.columns(widths,gap='small'),check)
@@ -362,9 +361,8 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None)
                     price_details(deal,normalised)
                 if first and metric_key=='downside':
                     scenario_details(case,deal,key)
-                if cohorts:
-                    with st.expander(f"View peers ({cohorts[0]['Companies']})"):
-                        show_peer_distribution(cohorts,selected_cohorts(review,metric_key))
+                if first:
+                    show_metric_peers(review,metric_key)
         shown_cash = first and supplemental_cash_flow(review,availability['cash_flow'])
         if first and not availability['nwc']['Scored'] and review.get('working_capital_review'):
             st.caption('Working capital review · Sales grow while the plan assumes zero additional trade working capital. '
@@ -375,6 +373,10 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None)
             st.markdown('**Data gaps**')
             for item in gaps:
                 st.caption(f"{item['Check']} · {item['Gap']}")
+        if first:
+            for title,metric_key,_ in GROUPS:
+                if metric_key not in lookup:
+                    show_metric_peers(review,metric_key,label=f'View peers · {title}')
         if second:
             return rows
         feedback = None
