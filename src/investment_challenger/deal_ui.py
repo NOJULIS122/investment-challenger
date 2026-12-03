@@ -3,7 +3,19 @@ import pandas as pd
 import streamlit as st
 
 from .deal_review import REVIEW_DECISIONS, asking_price, reviewed_ebitda
+from .peer_explorer import explorer_rows
 from .financial_review import FIVE_YEAR_INPUTS, OPTIONAL_SCENARIO_INPUTS, five_year_defaults, five_year_downside
+
+SCENARIO_HELP = {
+    'Annual revenue growth (%)':'Enter 4 for 4% annual growth. Must be greater than −100%.',
+    'Year 5 EBITDA margin (%)':'Enter 12 for a 12% EBITDA margin. Must be zero or higher.',
+    'Exit EBITDA multiple (×)':'Enter 6 for a 6× exit multiple. Must be positive.',
+    'Initial equity investment (€m)':'Enter 9 for €9,000,000 of initial equity. Must be positive.',
+    'Exit debt (€m)':'Enter 2 for €2,000,000 of debt at exit. Blank assumes €0.',
+    'Exit cash (€m)':'Enter 0.5 for €500,000 of cash at exit. Blank assumes €0.',
+    'Annual interim distributions (€m)':'Enter 0.25 for €250,000 distributed at each year-end. Blank assumes €0.',
+    'Required return (%)':'Enter 15 for a 15% annual IRR target.',
+}
 
 def amount(value, suffix=' €k'):
     return 'Unavailable' if value is None else f'{value:,.2f}{suffix}'
@@ -61,29 +73,34 @@ def price_details(deal,normalised):
             st.dataframe(references,hide_index=True,width='stretch')
 
 
-def scenario_inputs(case,key):
-    st.caption('Five-year hold. Seller forecasts and deal assumptions are prefilled where available. '
-               'Edit the inputs to recalculate.')
-    defaults = five_year_defaults(case)
+def scenario_inputs(case,key,initial=None):
+    st.caption('Five-year hold. Enter euros in millions (9 = €9,000,000) and percentages as whole numbers (4 = 4%).')
+    defaults = initial['inputs'] if initial is not None else five_year_defaults(case)
     inputs = {}
     for index,(column,label) in enumerate(zip(st.columns(4),FIVE_YEAR_INPUTS)):
         with column:
-            inputs[label] = st.number_input(label,value=defaults[label],format='%.2f',
+            inputs[label] = st.number_input(label,value=defaults[label],format='%.3f',help=SCENARIO_HELP[label],
                                             key=f'{key}-five-year-input-{index}')
     with st.expander('Exit adjustments and return target'):
         st.caption('Blank exit debt, exit cash and interim distributions assume €0. '
                    'Enter a return target to compare against the scenario IRR.')
         for index,(column,label) in enumerate(zip(st.columns(4),OPTIONAL_SCENARIO_INPUTS)):
             with column:
-                inputs[label] = st.number_input(label,value=defaults[label],format='%.2f',
+                inputs[label] = st.number_input(label,value=defaults[label],format='%.3f',help=SCENARIO_HELP[label],
                                                 key=f'{key}-five-year-optional-{index}')
-    result = five_year_downside(case,inputs)
+    return {'inputs':inputs,'results':five_year_downside(case,inputs)}
+
+
+def scenario_results(snapshot):
+    if snapshot is None:
+        return
+    result = snapshot['results']
     if result['moic'] is not None:
-        starting_revenue = result['workbook_context']['Latest revenue']*1000
-        st.caption(f'Starting revenue from latest actuals · {amount(starting_revenue," €")}')
-        forecast = (('Year 5 revenue',result['exit_revenue']*1000,' €'),
-                    ('Year 5 EBITDA',result['exit_ebitda']*1000,' €'),
-                    ('Exit enterprise value',result['exit_ev']*1000,' €'),
+        starting_revenue = result['workbook_context']['Latest revenue']/1000
+        st.caption(f'Starting revenue from latest actuals · {amount(starting_revenue," €m")}')
+        forecast = (('Year 5 revenue',result['exit_revenue']/1000,' €m'),
+                    ('Year 5 EBITDA',result['exit_ebitda']/1000,' €m'),
+                    ('Exit enterprise value',result['exit_ev']/1000,' €m'),
                     ('Downside MOIC',result['moic'],'×'),
                     ('Downside IRR',None if result['irr'] is None else 100*result['irr'],'%'))
         for column,(label,value,unit) in zip(st.columns(len(forecast)),forecast):
@@ -92,10 +109,31 @@ def scenario_inputs(case,key):
                    'margin to that revenue. Exit enterprise value multiplies EBITDA by the exit multiple.')
         st.caption('Exit equity proceeds equal exit enterprise value plus cash less debt, floored at zero. '
                    'MOIC divides total proceeds by initial equity. IRR uses the annual equity cash flows below.')
-        st.dataframe([{'Year':year,'Investor cash flow (€)':value*1000}
-                      for year,value in enumerate(result['annual_cash_flows'])],hide_index=True,width='stretch')
+        assumptions = result['assumptions']
+        breakdown = (('Initial equity investment',assumptions['Invested equity (EUR thousand)']),
+                     ('Exit enterprise value',result['exit_ev']),
+                     ('Exit debt',assumptions['Exit debt (EUR thousand)']),
+                     ('Exit cash',assumptions['Exit cash (EUR thousand)']),
+                     ('Exit equity proceeds',result['exit_equity']),
+                     ('Total equity proceeds, including distributions',result['total_proceeds']))
+        st.dataframe([{'Return breakdown':label,'Amount (€m)':value/1000} for label,value in breakdown],
+                     hide_index=True,width='stretch')
+        distributions = assumptions['Annual interim distributions (EUR thousand)']
+        cash_flows = []
+        for year,value in enumerate(result['annual_cash_flows']):
+            if year==0:
+                description = 'Initial equity outflow'
+            elif year==len(result['annual_cash_flows'])-1:
+                description = 'Exit equity proceeds plus year-end distribution' if distributions else 'Exit equity proceeds'
+            else:
+                description = 'Year-end distribution' if distributions else 'No distribution assumed'
+            cash_flows.append({'Year':year,'Investor cash flow (€m)':value/1000,'Description':description})
+        st.dataframe(cash_flows,hide_index=True,width='stretch')
     if result['gap']:
-        st.caption(result['gap'])
+        if result['gap'].startswith('Invalid scenario inputs'):
+            st.error(result['gap'])
+        else:
+            st.caption(result['gap'])
     if result['gap_pp'] is not None:
         target = result['assumptions']['Required return (%)']
         message = f"IRR vs {target:.2f}% target · {result['gap_pp']:+.2f} percentage points"
@@ -103,3 +141,98 @@ def scenario_inputs(case,key):
             st.warning(message)
         else:
             st.write(message)
+
+
+def scenario_evidence(review, before, after):
+    """Show comparable growth and margin evidence without changing investor inputs."""
+    st.markdown('**Downside comparison**')
+    metrics = {row['Assumption']:row for row in review.get('metrics',[])}
+    historical = review.get('historical_years',[])
+    forecast = review.get('forecast_years',[])
+    series = (
+        ('Revenue growth','Annual revenue growth','Annual revenue growth (%)','growth'),
+        ('EBITDA margin','Year 5 EBITDA margin','Year 5 EBITDA margin (%)','margin'),
+    )
+    comparisons, peer_rows, references = [], [], []
+    for metric, assumption, input_label, key in series:
+        values = metrics.get(assumption,{})
+        history,seller = values.get('History'),values.get('Seller plan')
+        period = ''
+        if historical:
+            period = '–'.join(map(str,historical)) if key=='growth' else str(historical[-1])
+        horizon = ''
+        if forecast:
+            horizon = f'{historical[-1]}–{forecast[-1]}' if key=='growth' and historical else str(forecast[-1])
+        initial = before['inputs'].get(input_label) if before else None
+        revised = after['inputs'].get(input_label) if after else None
+        comparisons.append({
+            'Assumption':metric,
+            'Target history (%)':history,
+            'Historical period':period,
+            'Seller forecast (%)':seller,
+            'Forecast period':horizon,
+            'Investor BEFORE (%)':initial,
+            'Investor AFTER (%)':revised,
+            'AFTER minus seller (pp)':revised-seller if revised is not None and seller is not None else None,
+        })
+        cohorts = [row for row in explorer_rows(review,key) if row['Metric']==assumption]
+        for cohort in cohorts:
+            peer_rows.append({
+                'Assumption':metric,'Group':cohort['NACE or related group'],
+                'Revenue band':cohort['Starting revenue band'],'Accounting basis':cohort['Accounting basis'],
+                'Period':cohort['Historical period'],'Companies':cohort['Companies'],
+                'Comparability':cohort['Comparison'],'Source':cohort['Source'],
+                'Median (%)':cohort['P50'],'P75 (%)':cohort['P75'],'P90 (%)':cohort['P90'],
+            })
+        median_groups = [row for row in cohorts if row['P50'] is not None]
+        selected = min(median_groups,key=lambda row: (
+            row['Comparison']!='Formal',
+            row['Fallback level']=='Indicative prior-period reference',
+            row['Level'] or 4,
+        ),default=None)
+        median = selected['P50'] if selected else None
+        candidates = [value for value in (history,median) if value is not None]
+        sources = []
+        if history is not None:
+            sources.append(f'workbook actuals {period}'.strip())
+        if selected:
+            sources.append(f"{(selected['Comparison'] or 'indicative').lower()} Orbis median "
+                           f"({selected['Accounting basis']}, {selected['Historical period']}, "
+                           f"n={selected['Companies']})")
+        references.append({'Assumption':metric,'Conservative reference (%)':min(candidates,default=None),
+                           'Evidence':' and '.join(sources) or 'No reliable history or peer median'})
+    st.caption('Source for seller and target figures is the uploaded workbook. Growth is nominal annual '
+               'CAGR. Historical margin is the latest actual and forecast margin is Year 5.')
+    st.dataframe(comparisons,hide_index=True,width='stretch')
+    if peer_rows:
+        st.dataframe(peer_rows,hide_index=True,width='stretch')
+    available = {row['Assumption'] for row in peer_rows}
+    for metric, *_ in series:
+        if metric not in available:
+            st.caption(f'{metric} · No qualifying Orbis peer group available.')
+    st.caption('Conservative reference uses the lower of target history and the selected peer median. '
+               'When only one is available, it uses that figure. Formal matches take priority, and '
+               'indicative cohorts are labelled. These are reference points. Your inputs control the calculation.')
+    st.dataframe(references,hide_index=True,width='stretch')
+
+
+def scenario_snapshot_rows(before,after):
+    """Summarize saved scenario inputs and results for comparison and export."""
+    metrics = {'Year 5 revenue (€m)':('exit_revenue',.001),'Year 5 EBITDA (€m)':('exit_ebitda',.001),
+               'Exit enterprise value (€m)':('exit_ev',.001),'Downside MOIC (×)':('moic',1),
+               'Downside IRR (%)':('irr',100)}
+    rows = []
+    for label in (*FIVE_YEAR_INPUTS,*OPTIONAL_SCENARIO_INPUTS,*metrics):
+        row = {'Item':label}
+        for stage,snapshot in (('Investor BEFORE',before),('Investor AFTER',after)):
+            value = None
+            if snapshot:
+                if label in metrics:
+                    field,scale = metrics[label]
+                    result = snapshot['results'].get(field)
+                    value = result*scale if result is not None else None
+                else:
+                    value = snapshot['inputs'].get(label)
+            row[stage] = value
+        rows.append(row)
+    return rows

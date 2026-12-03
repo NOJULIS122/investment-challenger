@@ -65,12 +65,12 @@ FIVE_YEAR_INPUTS = {
     'Annual revenue growth (%)':'Downside revenue growth (%)',
     'Year 5 EBITDA margin (%)':'Downside EBITDA margin (%)',
     'Exit EBITDA multiple (×)':'Exit multiple',
-    'Initial equity investment (€)':'Invested equity (EUR thousand)',
+    'Initial equity investment (€m)':'Invested equity (EUR thousand)',
 }
 OPTIONAL_SCENARIO_INPUTS = {
-    'Exit debt (€)':'Exit debt (EUR thousand)',
-    'Exit cash (€)':'Exit cash (EUR thousand)',
-    'Annual interim distributions (€)':'Annual interim distributions (EUR thousand)',
+    'Exit debt (€m)':'Exit debt (EUR thousand)',
+    'Exit cash (€m)':'Exit cash (EUR thousand)',
+    'Annual interim distributions (€m)':'Annual interim distributions (EUR thousand)',
     'Required return (%)':'Required return (%)',
 }
 
@@ -83,7 +83,7 @@ def five_year_defaults(case):
     defaults = {}
     for label,field in {**FIVE_YEAR_INPUTS,**OPTIONAL_SCENARIO_INPUTS}.items():
         value = profile_amount(case,field)
-        defaults[label] = value*1000 if value is not None and label.endswith('(€)') else value
+        defaults[label] = value/1000 if value is not None and label.endswith('(€m)') else value
     if growth is not None:
         defaults['Annual revenue growth (%)'] = growth*100
     if margin is not None:
@@ -92,14 +92,14 @@ def five_year_defaults(case):
 
 
 def five_year_downside(case, inputs):
-    """Bridge editable euro amounts to the existing model, which uses €k."""
+    """Convert editable euro millions to the existing model's euro thousands."""
     fields = {**FIVE_YEAR_INPUTS,**OPTIONAL_SCENARIO_INPUTS}
     overrides = {'Holding period (years)':5}
     for label,field in fields.items():
         value = inputs.get(label)
-        if label in OPTIONAL_SCENARIO_INPUTS and label.endswith('(€)') and value is None:
+        if label in OPTIONAL_SCENARIO_INPUTS and label.endswith('(€m)') and value is None:
             value = 0
-        overrides[field] = value/1000 if value is not None and label.endswith('(€)') else value
+        overrides[field] = value*1000 if value is not None and label.endswith('(€m)') else value
     result = downside(case,overrides,replace_inputs=True)
     if result['gap']:
         for label,field in fields.items():
@@ -130,23 +130,24 @@ def downside(case, overrides=None, *, replace_inputs=False):
     missing = [key for key,value in assumptions.items() if value is None and key!='Required return (%)']
     if revenue is None:
         missing.append('Latest reported revenue')
-    if missing:
-        result['gap'] = 'Missing scenario inputs · ' + ', '.join(missing) + '.'
-        return result
     rules = {
-        'Holding period (years)': 0<years<=30 and float(years).is_integer(),
-        'Invested equity (EUR thousand)': equity>0,
-        'Exit multiple': multiple>0,
-        'Downside revenue growth (%)': growth>-100,
-        'Downside EBITDA margin (%)': margin>=0,
-        'Annual interim distributions (EUR thousand)': distributions>=0,
-        'Exit debt (EUR thousand)': debt>=0,
-        'Exit cash (EUR thousand)': cash>=0,
-        'Latest reported revenue': revenue>0,
+        'Holding period (years)': years is None or (0<years<=30 and float(years).is_integer()),
+        'Invested equity (EUR thousand)': equity is None or equity>0,
+        'Exit multiple': multiple is None or multiple>0,
+        'Downside revenue growth (%)': growth is None or growth>-100,
+        'Downside EBITDA margin (%)': margin is None or margin>=0,
+        'Annual interim distributions (EUR thousand)': distributions is None or distributions>=0,
+        'Exit debt (EUR thousand)': debt is None or debt>=0,
+        'Exit cash (EUR thousand)': cash is None or cash>=0,
+        'Required return (%)': target is None or target>-100,
+        'Latest reported revenue': revenue is None or revenue>0,
     }
     invalid = [key for key,valid in rules.items() if not valid]
     if invalid:
         result['gap'] = 'Invalid scenario inputs · ' + ', '.join(invalid) + '.'
+        return result
+    if missing:
+        result['gap'] = 'Missing scenario inputs · ' + ', '.join(missing) + '.'
         return result
     try:
         exit_revenue = revenue*(1+growth/100)**years
@@ -167,7 +168,7 @@ def downside(case, overrides=None, *, replace_inputs=False):
                   data_status='Calculated from explicit scenario inputs.')
     if result['irr'] is None:
         result['gap'] = 'IRR requires a positive cash inflow. This scenario returns no equity proceeds.'
-    elif target is None or target<=-100:
+    elif target is None:
         result['gap'] = 'A valid Required return (%) is needed to compare scenario IRR to the investor target.'
     else:
         result['gap_pp']=result['irr']*100-target

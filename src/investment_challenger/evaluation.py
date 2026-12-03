@@ -12,7 +12,8 @@ class EvaluationStore:
         with sqlite3.connect(self.path) as db:
             db.execute("CREATE TABLE IF NOT EXISTS submissions (expert TEXT, case_id TEXT, stage INTEGER, payload TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(expert, case_id, stage))")
 
-    def submit(self, expert: str, case_id: str, stage: int, ratings: dict, feedback=None, *, ranges=None, review=None, thresholds=None):
+    def submit(self, expert: str, case_id: str, stage: int, ratings: dict, feedback=None, *,
+               ranges=None, review=None, thresholds=None, downside=None):
         """Stage 1 is immutable; Stage 2 must cover the same assumptions."""
         if not expert.strip() or not case_id.strip() or type(stage) is not int or stage not in (1,2) or not isinstance(ratings,dict):
             raise ValueError("Expert, case, stage and a ratings mapping are required.")
@@ -30,8 +31,11 @@ class EvaluationStore:
                 raise ValueError("Use a lower and upper bound in the assumption's units.")
             if validate_numbers(lower=pair[0], upper=pair[1]) or pair[0] > pair[1]:
                 raise ValueError("Range bounds must be finite and ordered.")
-        payload = json.dumps(dict(ratings=ratings, ranges=ranges, feedback=feedback, review=review if stage == 2 else None,
-                                  thresholds=thresholds if thresholds is not None else asdict(EVALUATION_THRESHOLDS)), allow_nan=False)
+        record = dict(ratings=ratings, ranges=ranges, feedback=feedback, review=review if stage == 2 else None,
+                      thresholds=thresholds if thresholds is not None else asdict(EVALUATION_THRESHOLDS))
+        if downside is not None:
+            record['downside'] = downside
+        payload = json.dumps(record,allow_nan=False)
         with sqlite3.connect(self.path) as db:
             if stage == 2:
                 first = db.execute("SELECT payload FROM submissions WHERE expert=? AND case_id=? AND stage=1", (expert,case_id)).fetchone()

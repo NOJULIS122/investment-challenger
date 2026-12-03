@@ -8,7 +8,7 @@ import streamlit as st
 
 from .data_validation import validate_numbers
 from .deal_review import deal_results
-from .deal_ui import adjusted_details, price_details, scenario_inputs
+from .deal_ui import adjusted_details, price_details, scenario_evidence, scenario_inputs, scenario_results, scenario_snapshot_rows
 from .evaluation import EvaluationStore
 from .peer_explorer import show_metric_peers
 from .text import WORKFLOW as W
@@ -266,6 +266,8 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
     ranges = {k:v for k,v in (first or {}).get('ranges',{}).items() if k in ratings}
     errors = []
     missing_controls = []
+    initial_scenario = first.get('downside') if first else None
+    scenario = second.get('downside') if second else None
     capacity_review = bool(review and any(message.startswith('Review capacity.') for message in review['findings']))
 
     def metric(metric_key, title, columns, check):
@@ -364,8 +366,21 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                     normalised = adjusted_details(deal,key)
                 if first and metric_key=='asking_price':
                     price_details(deal,normalised)
-                if first and metric_key=='downside':
-                    scenario_inputs(case,key)
+                if metric_key=='downside':
+                    if not second:
+                        scenario = scenario_inputs(case,key,initial_scenario)
+                        gap = scenario['results']['gap'] or ''
+                        if gap.startswith('Invalid scenario inputs'):
+                            errors.append(gap)
+                    if first:
+                        scenario_evidence(peer_review,initial_scenario,scenario)
+                        if initial_scenario is None:
+                            st.caption('This Stage 1 submission predates the downside inputs.')
+                        if initial_scenario or scenario:
+                            with st.expander('Before and after downside inputs and returns'):
+                                st.dataframe(scenario_snapshot_rows(initial_scenario,scenario),
+                                             hide_index=True,width='stretch')
+                        scenario_results(scenario or initial_scenario)
                 if first:
                     show_metric_peers(peer_review,metric_key)
         shown_cash = first and supplemental_cash_flow(review,availability['cash_flow'])
@@ -373,7 +388,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
             st.caption('Working capital review · Sales grow while the plan assumes zero additional trade working capital. '
                        +checks['Trade working capital']['Question for the seller'])
         gaps = [item for key,item in availability.items() if item['Gap']
-                and (key!='cash_flow' or not shown_cash) and (key!='downside' or not first)
+                and (key!='cash_flow' or not shown_cash) and key!='downside'
                 and (key not in deal_flags or not item['Scored'])]
         if gaps:
             st.markdown('**Data gaps**')
@@ -412,7 +427,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 try:
                     snapshot = {**review,'assessment_availability':availability} if first else None
                     db.submit(expert,digest,stage,ratings,feedback,ranges=ranges,review=snapshot,
-                              thresholds=review['thresholds'] if review else None)
+                              thresholds=review['thresholds'] if review else None,downside=scenario)
                 except ValueError as error:
                     st.error(str(error))
                 else:
