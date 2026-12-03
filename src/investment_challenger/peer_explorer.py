@@ -12,6 +12,7 @@ from .orbis_windows import MASTER
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT/'data/processed/orbis_peers.json'
+PUBLISHED_MASTER = ROOT/'data/published/orbis_named_peers.csv.gz'
 CPI = ROOT/'config/cpi.json'
 LOOKUP_CODE = tuple(Path(__file__).with_name(name) for name in ('orbis_members.py','orbis_windows.py'))
 RELATED_METRICS = {'growth': ('growth', 'real_growth'), 'margin': ('margin', 'margin_change')}
@@ -94,8 +95,9 @@ def member_table(master, catalog, cpi, versions, peer):
 
 def show_peer_distribution(candidates, peers):
     local = runs_on_localhost()
-    master = (Path(os.environ.get('IC_ORBIS_MASTER',str(Path.home()/'Downloads'/MASTER))).expanduser()
-              if local else HOSTED_MASTER)
+    master = Path(os.environ.get('IC_ORBIS_MASTER',str(Path.home()/'Downloads'/MASTER))).expanduser() if local else PUBLISHED_MASTER
+    if not local and HOSTED_MASTER.is_file():
+        master = HOSTED_MASTER
     if not master.is_file():
         st.caption('The local Orbis master is unavailable. Set IC_ORBIS_MASTER to the original master CSV.'
                    if local else 'The benchmarks are available. An administrator can enable named peers by uploading the verified Orbis master.')

@@ -18,6 +18,14 @@ ANNUAL = (('revenue','Revenue (€k)'),('ebitda','EBITDA (€k)'),('margin','EBI
           ('inventory','Inventory (€k)'))
 
 
+def related_industries(catalog):
+    members = {}
+    for division,groups in catalog.get('fallbacks',{}).items():
+        for group in groups:
+            members.setdefault(group,[]).append(division)
+    return {**members,**catalog.get('related_members',{})}
+
+
 class OrbisMembers:
     """Read-only cohort lookup. Named rows are released only after verification."""
 
@@ -25,7 +33,7 @@ class OrbisMembers:
         catalog_data = json.loads(Path(catalog).read_text())
         self.cohorts = {tuple(row[field] for field in COHORT_FIELDS):row
                         for row in catalog_data['aggregates'] if row['source']==SOURCE}
-        self.related = catalog_data['related_members']
+        self.related = related_industries(catalog_data)
         self.cpi = {int(k):v for k,v in json.loads(Path(cpi_file).read_text())['index'].items()}
         self.data = read_source(master,include_company=True)
         self.prepared = prepare(self.data,catalog_data['industry_labels'])

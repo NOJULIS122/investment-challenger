@@ -20,17 +20,19 @@ def read_source(master, *, include_company=False):
     prefixes = ('revenue','ebitda','staff_cost','materials','supplement_closing_date',
                 'supplement_months','supplement_accounting_practice')
     if include_company:
-        columns += ('company',)
+        columns += ('company','peer_record_key')
         prefixes += ('employees','depreciation','inventory','capex')
     return pd.read_csv(master, usecols=lambda c: c in columns or c.startswith(tuple(p+'_y' for p in prefixes)),
-                       dtype={'supplement_bvd_id':'string','nace4':'string'}, low_memory=False)
+                       dtype={'supplement_bvd_id':'string','peer_record_key':'string','nace4':'string'},
+                       low_memory=False)
 
 
 def prepare(data, labels):
     """Normalise the authoritative dataset without removing rows or losing their identity."""
     counts = Counter(records=len(data))
     n = lambda name: pd.to_numeric(data[name],errors='coerce').replace([np.inf,-np.inf],np.nan)
-    ids = data.supplement_bvd_id.str.strip().replace('',pd.NA)
+    identifier = 'peer_record_key' if 'peer_record_key' in data else 'supplement_bvd_id'
+    ids = data[identifier].str.strip().replace('',pd.NA)
     unique = ids.notna() & ~ids.duplicated(keep=False)
     counts.update(missing_ids=int(ids.isna().sum()), duplicate_id_rows=int((ids.notna() & ~unique).sum()))
     identity = unique & data.source_row.notna() & ~data.source_row.duplicated(keep=False)
