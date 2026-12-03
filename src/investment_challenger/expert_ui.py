@@ -8,7 +8,7 @@ import streamlit as st
 
 from .data_validation import validate_numbers
 from .deal_review import deal_results
-from .deal_ui import adjusted_details, price_details, scenario_details
+from .deal_ui import adjusted_details, price_details, scenario_inputs
 from .evaluation import EvaluationStore
 from .peer_explorer import show_metric_peers
 from .text import WORKFLOW as W
@@ -174,7 +174,7 @@ def deal_assessment_rows(deal, first, second):
          seller['gap'] or deal['adjustments_gap']),
         ('asking_price',display(deal['ev'],'€k'),price['multiple'] is not None,
          'Indicative EV / workbook buyer EBITDA · '+display(price['multiple'],'×'),price['gap']),
-        ('downside',' · '.join(raw_scenario) or 'Seller plan available in the workbook',scenario['moic'] is not None,
+        ('downside',' · '.join(raw_scenario) or '—',scenario['moic'] is not None,
          (f"MOIC {display(scenario['moic'],'×')} · IRR "
           f"{display(None if scenario['irr'] is None else 100*scenario['irr'],'%')}"),scenario['gap']),
     )
@@ -280,9 +280,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
             with columns[2]:
                 st.write(row['Investor BEFORE'])
             with columns[3]:
-                if metric_key=='downside':
-                    st.caption('Edit the assumptions below to calculate five-year returns.')
-                else:
+                if metric_key!='downside':
                     badge(row['Warning'])
                     st.write(row['Tool benchmark'])
                 if metric_key == 'margin' and (explanation := check.get('Explanation','')).startswith('Planned margin change'):
@@ -367,7 +365,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 if first and metric_key=='asking_price':
                     price_details(deal,normalised)
                 if first and metric_key=='downside':
-                    scenario_details(case,key)
+                    scenario_inputs(case,key)
                 if first:
                     show_metric_peers(peer_review,metric_key)
         shown_cash = first and supplemental_cash_flow(review,availability['cash_flow'])

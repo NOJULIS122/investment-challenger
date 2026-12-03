@@ -61,46 +61,45 @@ def price_details(deal,normalised):
             st.dataframe(references,hide_index=True,width='stretch')
 
 
-def scenario_details(case,key):
-    with st.expander('Calculate a downside scenario',expanded=True):
-        st.caption('Five-year hold. Seller forecasts and deal assumptions are prefilled where available. '
-                   'Edit the inputs to recalculate.')
-        defaults = five_year_defaults(case)
-        inputs = {}
-        for index,(column,label) in enumerate(zip(st.columns(4),FIVE_YEAR_INPUTS)):
+def scenario_inputs(case,key):
+    st.caption('Five-year hold. Seller forecasts and deal assumptions are prefilled where available. '
+               'Edit the inputs to recalculate.')
+    defaults = five_year_defaults(case)
+    inputs = {}
+    for index,(column,label) in enumerate(zip(st.columns(4),FIVE_YEAR_INPUTS)):
+        with column:
+            inputs[label] = st.number_input(label,value=defaults[label],format='%.2f',
+                                            key=f'{key}-five-year-input-{index}')
+    with st.expander('Exit adjustments and return target'):
+        st.caption('Blank exit debt, exit cash and interim distributions assume €0. '
+                   'Enter a return target to compare against the scenario IRR.')
+        for index,(column,label) in enumerate(zip(st.columns(4),OPTIONAL_SCENARIO_INPUTS)):
             with column:
                 inputs[label] = st.number_input(label,value=defaults[label],format='%.2f',
-                                                key=f'{key}-five-year-input-{index}')
-        with st.expander('Exit adjustments and return target'):
-            st.caption('Blank exit debt, exit cash and interim distributions assume €0. '
-                       'Enter a return target to compare against the scenario IRR.')
-            for index,(column,label) in enumerate(zip(st.columns(4),OPTIONAL_SCENARIO_INPUTS)):
-                with column:
-                    inputs[label] = st.number_input(label,value=defaults[label],format='%.2f',
-                                                    key=f'{key}-five-year-optional-{index}')
-        result = five_year_downside(case,inputs)
-        if result['moic'] is not None:
-            starting_revenue = result['workbook_context']['Latest revenue']*1000
-            st.caption(f'Starting revenue from latest actuals · {amount(starting_revenue," €")}')
-            forecast = (('Year 5 revenue',result['exit_revenue']*1000,' €'),
-                        ('Year 5 EBITDA',result['exit_ebitda']*1000,' €'),
-                        ('Exit enterprise value',result['exit_ev']*1000,' €'),
-                        ('Downside MOIC',result['moic'],'×'),
-                        ('Downside IRR',None if result['irr'] is None else 100*result['irr'],'%'))
-            for column,(label,value,unit) in zip(st.columns(len(forecast)),forecast):
-                column.metric(label, amount(value,unit))
-            st.caption('Year 5 revenue compounds starting revenue for five years. Year 5 EBITDA applies the '
-                       'margin to that revenue. Exit enterprise value multiplies EBITDA by the exit multiple.')
-            st.caption('Exit equity proceeds equal exit enterprise value plus cash less debt, floored at zero. '
-                       'MOIC divides total proceeds by initial equity. IRR uses the annual equity cash flows below.')
-            st.dataframe([{'Year':year,'Investor cash flow (€)':value*1000}
-                          for year,value in enumerate(result['annual_cash_flows'])],hide_index=True,width='stretch')
-        if result['gap']:
-            st.caption(result['gap'])
-        if result['gap_pp'] is not None:
-            target = result['assumptions']['Required return (%)']
-            message = f"IRR vs {target:.2f}% target · {result['gap_pp']:+.2f} percentage points"
-            if result['gap_pp'] < 0:
-                st.warning(message)
-            else:
-                st.write(message)
+                                                key=f'{key}-five-year-optional-{index}')
+    result = five_year_downside(case,inputs)
+    if result['moic'] is not None:
+        starting_revenue = result['workbook_context']['Latest revenue']*1000
+        st.caption(f'Starting revenue from latest actuals · {amount(starting_revenue," €")}')
+        forecast = (('Year 5 revenue',result['exit_revenue']*1000,' €'),
+                    ('Year 5 EBITDA',result['exit_ebitda']*1000,' €'),
+                    ('Exit enterprise value',result['exit_ev']*1000,' €'),
+                    ('Downside MOIC',result['moic'],'×'),
+                    ('Downside IRR',None if result['irr'] is None else 100*result['irr'],'%'))
+        for column,(label,value,unit) in zip(st.columns(len(forecast)),forecast):
+            column.metric(label, amount(value,unit))
+        st.caption('Year 5 revenue compounds starting revenue for five years. Year 5 EBITDA applies the '
+                   'margin to that revenue. Exit enterprise value multiplies EBITDA by the exit multiple.')
+        st.caption('Exit equity proceeds equal exit enterprise value plus cash less debt, floored at zero. '
+                   'MOIC divides total proceeds by initial equity. IRR uses the annual equity cash flows below.')
+        st.dataframe([{'Year':year,'Investor cash flow (€)':value*1000}
+                      for year,value in enumerate(result['annual_cash_flows'])],hide_index=True,width='stretch')
+    if result['gap']:
+        st.caption(result['gap'])
+    if result['gap_pp'] is not None:
+        target = result['assumptions']['Required return (%)']
+        message = f"IRR vs {target:.2f}% target · {result['gap_pp']:+.2f} percentage points"
+        if result['gap_pp'] < 0:
+            st.warning(message)
+        else:
+            st.write(message)
