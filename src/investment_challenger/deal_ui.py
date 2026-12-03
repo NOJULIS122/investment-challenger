@@ -3,7 +3,7 @@ import pandas as pd
 import streamlit as st
 
 from .deal_review import REVIEW_DECISIONS, asking_price, reviewed_ebitda
-from .financial_review import downside
+from .financial_review import FIVE_YEAR_INPUTS, OPTIONAL_SCENARIO_INPUTS, five_year_defaults, five_year_downside
 
 def amount(value, suffix=' €k'):
     return 'Unavailable' if value is None else f'{value:,.2f}{suffix}'
@@ -61,29 +61,39 @@ def price_details(deal,normalised):
             st.dataframe(references,hide_index=True,width='stretch')
 
 
-def scenario_details(case,deal,key):
-    with st.expander('Calculate a downside scenario'):
-        st.caption('Use lower growth, lower margin or both. Starting revenue comes from the latest actuals. '
-                   'Annual distributions are received at year-end and any exit proceeds are received in the final year. '
-                   'Enter zero explicitly for debt, cash or distributions if none are assumed.')
-        defaults = deal['scenario']['assumptions']
-        with st.form(key+'-scenario'):
-            inputs = {}
-            columns = st.columns(3)
-            for i,(label,value) in enumerate(defaults.items()):
-                with columns[i%3]:
-                    inputs[label] = st.number_input(label,value=value,format='%.2f',key=f'{key}-scenario-{i}')
-            submitted = st.form_submit_button('Calculate downside')
-        if submitted:
-            # Empty values remain missing, including deliberately cleared workbook inputs.
-            st.session_state[key+'-downside'] = downside(case,inputs,replace_inputs=True)
-        result = st.session_state.get(key+'-downside',deal['scenario'])
+def scenario_details(case,key):
+    with st.expander('Calculate a downside scenario',expanded=True):
+        st.caption('Five-year hold. Seller forecasts and deal assumptions are prefilled where available. '
+                   'Edit the inputs to recalculate.')
+        defaults = five_year_defaults(case)
+        inputs = {}
+        for index,(column,label) in enumerate(zip(st.columns(4),FIVE_YEAR_INPUTS)):
+            with column:
+                inputs[label] = st.number_input(label,value=defaults[label],format='%.2f',
+                                                key=f'{key}-five-year-input-{index}')
+        with st.expander('Exit adjustments and return target'):
+            st.caption('Blank exit debt, exit cash and interim distributions assume €0. '
+                       'Enter a return target to compare against the scenario IRR.')
+            for index,(column,label) in enumerate(zip(st.columns(4),OPTIONAL_SCENARIO_INPUTS)):
+                with column:
+                    inputs[label] = st.number_input(label,value=defaults[label],format='%.2f',
+                                                    key=f'{key}-five-year-optional-{index}')
+        result = five_year_downside(case,inputs)
         if result['moic'] is not None:
-            st.write(f"MOIC {amount(result['moic'],'×')} · IRR "
-                     f"{amount(None if result['irr'] is None else 100*result['irr'],'%')}")
-            st.caption(f"Exit revenue {amount(result['exit_revenue'])} · Exit EBITDA {amount(result['exit_ebitda'])} · "
-                       f"Exit EV {amount(result['exit_ev'])} · Total equity proceeds {amount(result['total_proceeds'])}")
-            st.dataframe([{'Year':year,'Investor cash flow (€k)':value}
+            starting_revenue = result['workbook_context']['Latest revenue']*1000
+            st.caption(f'Starting revenue from latest actuals · {amount(starting_revenue," €")}')
+            forecast = (('Year 5 revenue',result['exit_revenue']*1000,' €'),
+                        ('Year 5 EBITDA',result['exit_ebitda']*1000,' €'),
+                        ('Exit enterprise value',result['exit_ev']*1000,' €'),
+                        ('Downside MOIC',result['moic'],'×'),
+                        ('Downside IRR',None if result['irr'] is None else 100*result['irr'],'%'))
+            for column,(label,value,unit) in zip(st.columns(len(forecast)),forecast):
+                column.metric(label, amount(value,unit))
+            st.caption('Year 5 revenue compounds starting revenue for five years. Year 5 EBITDA applies the '
+                       'margin to that revenue. Exit enterprise value multiplies EBITDA by the exit multiple.')
+            st.caption('Exit equity proceeds equal exit enterprise value plus cash less debt, floored at zero. '
+                       'MOIC divides total proceeds by initial equity. IRR uses the annual equity cash flows below.')
+            st.dataframe([{'Year':year,'Investor cash flow (€)':value*1000}
                           for year,value in enumerate(result['annual_cash_flows'])],hide_index=True,width='stretch')
         if result['gap']:
             st.caption(result['gap'])

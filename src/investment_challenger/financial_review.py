@@ -61,6 +61,55 @@ def profile_amount(case, label):
         return None
 
 
+FIVE_YEAR_INPUTS = {
+    'Annual revenue growth (%)':'Downside revenue growth (%)',
+    'Year 5 EBITDA margin (%)':'Downside EBITDA margin (%)',
+    'Exit EBITDA multiple (×)':'Exit multiple',
+    'Initial equity investment (€)':'Invested equity (EUR thousand)',
+}
+OPTIONAL_SCENARIO_INPUTS = {
+    'Exit debt (€)':'Exit debt (EUR thousand)',
+    'Exit cash (€)':'Exit cash (EUR thousand)',
+    'Annual interim distributions (€)':'Annual interim distributions (EUR thousand)',
+    'Required return (%)':'Required return (%)',
+}
+
+
+def five_year_defaults(case):
+    """Use seller forecasts for operating assumptions and explicit workbook deal inputs."""
+    opening,closing = case.actuals.iloc[-1],case.plan.iloc[-1]
+    growth = c.revenue_cagr(opening['Revenue'],closing['Revenue'],5).value
+    margin = c.ebitda_margin(closing['EBITDA'],closing['Revenue']).value
+    defaults = {}
+    for label,field in {**FIVE_YEAR_INPUTS,**OPTIONAL_SCENARIO_INPUTS}.items():
+        value = profile_amount(case,field)
+        defaults[label] = value*1000 if value is not None and label.endswith('(€)') else value
+    if growth is not None:
+        defaults['Annual revenue growth (%)'] = growth*100
+    if margin is not None:
+        defaults['Year 5 EBITDA margin (%)'] = margin*100
+    return defaults
+
+
+def five_year_downside(case, inputs):
+    """Bridge editable euro amounts to the existing model, which uses €k."""
+    fields = {**FIVE_YEAR_INPUTS,**OPTIONAL_SCENARIO_INPUTS}
+    overrides = {'Holding period (years)':5}
+    for label,field in fields.items():
+        value = inputs.get(label)
+        if label in OPTIONAL_SCENARIO_INPUTS and label.endswith('(€)') and value is None:
+            value = 0
+        overrides[field] = value/1000 if value is not None and label.endswith('(€)') else value
+    result = downside(case,overrides,replace_inputs=True)
+    if result['gap']:
+        for label,field in fields.items():
+            if label!=field:
+                result['gap'] = result['gap'].replace(field,label)
+        if overrides['Required return (%)'] is None and result['irr'] is not None:
+            result['gap'] = None
+    return result
+
+
 def downside(case, overrides=None, *, replace_inputs=False):
     """Apply explicit deal inputs from the workbook, keeping exit assumptions visible."""
     keys = ['Invested equity (EUR thousand)','Holding period (years)','Exit multiple',

@@ -174,7 +174,7 @@ def deal_assessment_rows(deal, first, second):
          seller['gap'] or deal['adjustments_gap']),
         ('asking_price',display(deal['ev'],'€k'),price['multiple'] is not None,
          'Indicative EV / workbook buyer EBITDA · '+display(price['multiple'],'×'),price['gap']),
-        ('downside',' · '.join(raw_scenario) or 'No downside assumptions supplied',scenario['moic'] is not None,
+        ('downside',' · '.join(raw_scenario) or 'Seller plan available in the workbook',scenario['moic'] is not None,
          (f"MOIC {display(scenario['moic'],'×')} · IRR "
           f"{display(None if scenario['irr'] is None else 100*scenario['irr'],'%')}"),scenario['gap']),
     )
@@ -280,8 +280,11 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
             with columns[2]:
                 st.write(row['Investor BEFORE'])
             with columns[3]:
-                badge(row['Warning'])
-                st.write(row['Tool benchmark'])
+                if metric_key=='downside':
+                    st.caption('Edit the assumptions below to calculate five-year returns.')
+                else:
+                    badge(row['Warning'])
+                    st.write(row['Tool benchmark'])
                 if metric_key == 'margin' and (explanation := check.get('Explanation','')).startswith('Planned margin change'):
                     st.caption(explanation)
                 if metric_key == 'capex' and capacity_review:
@@ -364,7 +367,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 if first and metric_key=='asking_price':
                     price_details(deal,normalised)
                 if first and metric_key=='downside':
-                    scenario_details(case,deal,key)
+                    scenario_details(case,key)
                 if first:
                     show_metric_peers(peer_review,metric_key)
         shown_cash = first and supplemental_cash_flow(review,availability['cash_flow'])
@@ -372,7 +375,8 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
             st.caption('Working capital review · Sales grow while the plan assumes zero additional trade working capital. '
                        +checks['Trade working capital']['Question for the seller'])
         gaps = [item for key,item in availability.items() if item['Gap']
-                and (key!='cash_flow' or not shown_cash) and (key not in deal_flags or not item['Scored'])]
+                and (key!='cash_flow' or not shown_cash) and (key!='downside' or not first)
+                and (key not in deal_flags or not item['Scored'])]
         if gaps:
             st.markdown('**Data gaps**')
             for item in gaps:
