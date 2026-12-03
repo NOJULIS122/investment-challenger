@@ -17,6 +17,7 @@ from .investor_workbook import read_investor_workbook
 from .text import TEXT as T, WORKFLOW as W
 from .workbook_review import analyse
 from .findings import key_findings
+from .financial_chart import show_financial_chart
 from .reporting import excel_report, pdf_report, records_table
 from .working_copy import working_copy
 from .spreadsheet import spreadsheet_workspace
@@ -25,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / 'data/processed/orbis_peers.json'
 
 
-def sheets(case):
+def sheets(case,digest):
     src = case.source
     st.subheader('Review financials')
     st.write(str(src.profile.get('Company','Company financial package')))
@@ -57,6 +58,7 @@ def sheets(case):
     st.dataframe(pd.DataFrame(rows,columns=cols),hide_index=True,width='stretch',height=325,
                  column_config={cols[0]:st.column_config.TextColumn(width=430,pinned=True)})
     st.caption('Select cells and copy them with ⌘C. The Excel copy keeps the original precision and formulas.')
+    show_financial_chart(case,digest)
     gaps = []
     if 'Employees' not in case.plan or case.plan['Employees'].isna().any():
         gaps.append('forecast headcount')
@@ -176,7 +178,7 @@ def render_app():
     edit_workbook = st.toggle('Calculate in browser',key=f'edit-workbook-{digest}',
                               help='Open an editable copy with Excel-style formulas and sheet tabs.')
     if not edit_workbook:
-        sheets(case)
+        sheets(case,digest)
     try:
         if st.session_state.excel_copy is None:
             st.session_state.excel_copy = working_copy(content,case.actuals.index,case.plan.index)
