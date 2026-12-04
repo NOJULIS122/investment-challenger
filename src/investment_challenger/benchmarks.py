@@ -45,3 +45,24 @@ def classify(value, benchmark: AggregateBenchmark | None, thresholds=Thresholds(
     if (value > a if tail == "high" else value < a):
         return WarningLevel.AMBER
     return WarningLevel.NONE
+
+
+def numerical_signal(value, peer, threshold_values, tail, unit):
+    """Describe the seller's numerical position independently of comparability."""
+    outcome = peer.get('Reference warning') or peer.get('Status')
+    if value is None or outcome not in ('Amber','Red','No percentile warning'):
+        return ''
+    thresholds = Thresholds(**threshold_values)
+    if tail=='high':
+        cut = thresholds.high_red if outcome=='Red' else thresholds.high_amber
+        relation = 'At or below' if outcome=='No percentile warning' else 'Above'
+    else:
+        cut = thresholds.low_red if outcome=='Red' else thresholds.low_amber
+        relation = 'At or above' if outcome=='No percentile warning' else 'Below'
+    limit = peer.get(f'P{cut}')
+    if limit is None:
+        limit = (peer.get('Distribution') or {}).get(f'P{cut}')
+    if limit is None:
+        return ''
+    suffix = unit if unit in ('%','×') else f' {unit}'
+    return f'{relation} P{cut} ({value:,.2f}{suffix} vs {limit:,.2f}{suffix})'

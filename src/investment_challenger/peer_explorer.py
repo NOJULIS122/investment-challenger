@@ -5,10 +5,12 @@ import re
 
 import streamlit as st
 
+from .benchmarks import numerical_signal
 from .config import MIN_PEERS
 from .hosted_orbis import HOSTED_MASTER, runs_on_localhost
 from .orbis_members import OrbisMembers
 from .orbis_windows import MASTER
+from .workbook_review import PEER_MEASURES
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT/'data/processed/orbis_peers.json'
@@ -36,12 +38,14 @@ def selected_cohorts(review, metric=None):
 
 def explorer_rows(review, metric=None):
     rows = []
+    seller = {row['Assumption']:row.get('Seller plan') for row in review.get('metrics',[])}
     for peer in selected_cohorts(review,metric):
         cuts = {
             p:float(v) for p,v in re.findall(r'(P\d+):\s*(-?\d+(?:\.\d+)?)',
                                              peer.get('Standard percentiles',''))
         }
         cuts.update(peer.get('Distribution') or {})
+        _,unit,tail = PEER_MEASURES[peer['Key']]
         rows.append({
             'Metric':peer['Assumption'],'NACE or related group':peer.get('Group'),
             'Industry':peer.get('Industry description'),
@@ -50,6 +54,8 @@ def explorer_rows(review, metric=None):
             'Accounting basis':peer.get('Comparison basis'),
             'Price basis':'Real' if peer['Key']=='real_growth' else 'Nominal',
             'Comparison':peer.get('Accounting comparability'),
+            'Numerical signal':numerical_signal(seller.get(peer['Assumption']),peer,review.get('thresholds',{}),tail,unit),
+            'Comparison reason':peer.get('Reason'),
             'Fallback level':peer.get('Fallback level'),
             'Level':peer.get('Level'),
             'Revenue composition':peer.get('Revenue composition'),
@@ -122,6 +128,8 @@ def show_peer_distribution(candidates, peers):
                        f"{candidate['Fallback level']}")
             if candidate['Comparison']=='Indicative':
                 st.caption(peer['Reason'])
+            if candidate['Numerical signal']:
+                st.caption('Numerical signal · '+candidate['Numerical signal'])
             cuts = [f'{p} {candidate[p]:.2f}' for p in ('P25','P50','P75','P90') if candidate[p] is not None]
             st.caption(' · '.join(cuts))
             try:

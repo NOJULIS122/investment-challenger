@@ -79,8 +79,9 @@ def scenario_inputs(case,key,initial=None):
     inputs = {}
     for index,(column,label) in enumerate(zip(st.columns(4),FIVE_YEAR_INPUTS)):
         with column:
-            inputs[label] = st.number_input(label,value=defaults[label],format='%.3f',help=SCENARIO_HELP[label],
-                                            key=f'{key}-five-year-input-{index}')
+            widget = f'{key}-five-year-input-{index}'
+            default = None if widget in st.session_state else defaults[label]
+            inputs[label] = st.number_input(label,value=default,format='%.3f',help=SCENARIO_HELP[label],key=widget)
     with st.expander('Exit adjustments and return target'):
         st.caption('Blank exit debt, exit cash and interim distributions assume €0. '
                    'Enter a return target to compare against the scenario IRR.')
@@ -216,6 +217,25 @@ def scenario_evidence(review, before, after):
     st.dataframe(references,hide_index=True,width='stretch')
 
 
+def scenario_mapping():
+    with st.expander('How assessment ranges feed the downside case'):
+        st.caption('The scenario estimates investment returns from growth, EBITDA margin, exit terms and equity invested.')
+        uses = (
+            ('1 · Revenue growth','The AFTER minimum can fill annual downside growth.'),
+            ('2 · EBITDA margin','The AFTER minimum can fill Year 5 margin.'),
+            ('3 · Operating costs','Use as evidence for margin. Do not count the costs twice.'),
+            ('4 · Staff productivity','Use as evidence for operating performance and margin.'),
+            ('5 · CAPEX','Review investment needs and cash flow separately from the simplified return model.'),
+            ('6 · Working capital','Use as evidence for cash flow and financing requirements.'),
+            ('7 · Cash flow','Use as evidence for cash generation.'),
+            ('8 · Adjusted EBITDA','Use as evidence for normalised earnings and valuation.'),
+            ('9 · Asking price','Use as valuation evidence. Enter initial equity separately.'),
+            ('10 · Downside case','Edit the scenario and review its investment returns.'),
+        )
+        st.dataframe([{'Assessment':name,'Downside treatment':use} for name,use in uses],
+                     hide_index=True,width='stretch')
+
+
 def scenario_snapshot_rows(before,after):
     """Summarize saved scenario inputs and results for comparison and export."""
     metrics = {'Year 5 revenue (€m)':('exit_revenue',.001),'Year 5 EBITDA (€m)':('exit_ebitda',.001),
@@ -234,5 +254,7 @@ def scenario_snapshot_rows(before,after):
                 else:
                     value = snapshot['inputs'].get(label)
             row[stage] = value
+        left,right = row['Investor BEFORE'],row['Investor AFTER']
+        row['Change (AFTER − BEFORE)'] = right-left if left is not None and right is not None else None
         rows.append(row)
     return rows
