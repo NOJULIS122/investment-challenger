@@ -13,7 +13,7 @@ class EvaluationStore:
             db.execute("CREATE TABLE IF NOT EXISTS submissions (expert TEXT, case_id TEXT, stage INTEGER, payload TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(expert, case_id, stage))")
 
     def submit(self, expert: str, case_id: str, stage: int, ratings: dict, feedback=None, *,
-               ranges=None, review=None, thresholds=None, downside=None, revision_notes=None):
+               ranges=None, review=None, thresholds=None, downside=None, revision_notes=None, range_notes=None):
         """Stage 1 is immutable; Stage 2 must cover the same assumptions."""
         if not expert.strip() or not case_id.strip() or type(stage) is not int or stage not in (1,2) or not isinstance(ratings,dict):
             raise ValueError("Expert, case, stage and a ratings mapping are required.")
@@ -39,6 +39,10 @@ class EvaluationStore:
             if stage!=2 or not revision_notes.keys()<=ratings.keys():
                 raise ValueError('Revision reasons belong to rated Stage 2 assumptions.')
             record['revision_notes'] = revision_notes
+        if range_notes:
+            if not range_notes.keys()<=ranges.keys():
+                raise ValueError('Range rationales require a saved range.')
+            record['range_notes'] = range_notes
         payload = json.dumps(record,allow_nan=False)
         with sqlite3.connect(self.path) as db:
             if stage == 2:
