@@ -59,6 +59,11 @@ WHY = {
     'nwc': 'Growth can tie up cash in inventory and customer receivables.',
     'cash_flow': 'The cash flow reconciliation tests how much cash the business is expected to generate.',
 }
+ASSESSMENT_GUIDE = {
+    'Investor BEFORE':'Your independent range and concern rating. Locked after the first submission.',
+    'Tool findings':'Compares the seller’s original workbook figures with available history and peer benchmarks.',
+    'Investor AFTER':'Your revised range and concern rating. Saved separately.',
+}
 
 
 def store(research=True):
@@ -278,6 +283,9 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
         st.caption('1 No concern · 2 Minor · 3 Moderate · 4 Serious · 5 Very serious · N/A Unable to assess.')
         if first:
             st.caption('Keep original leaves the rating unchanged. Uncheck Keep first range to enter a new range.')
+        else:
+            st.caption('Use the unit shown for each assumption. For example, enter 2000 for €2 million in a €k field. '
+                       'Your first submit click checks unusual ranges for possible entry mistakes.')
     stage = 2 if first else 1
     key = f'assessment-{expert}-{digest}-{stage}'
     checks = {r['Check'].split(' · ',1)[-1]:r for r in (review or {}).get('checks',[])}
@@ -312,9 +320,9 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 st.write(row['Investor BEFORE'])
             with columns[3]:
                 if metric_key!='downside':
-                    badge(row['Warning'])
                     if row.get('Numerical signal'):
                         st.markdown(f"**Numerical signal** · {row['Numerical signal']}")
+                    badge(row['Warning'])
                     if row.get('Comparability'):
                         st.caption('Comparability · '+row['Comparability'])
                         if row['Warning']=='Reference only':
@@ -383,7 +391,10 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                     ranges[metric_key] = [lo,hi]
             bounds = ranges.get(metric_key)
             if bounds is not None:
-                for caution in range_warnings(unit,bounds,ratings[metric_key],seller.get(metric_key),history.get(metric_key)):
+                row_cautions = range_warnings(unit,bounds,ratings[metric_key],seller.get(metric_key),history.get(metric_key))
+                if row_cautions and (first or st.session_state.get(key+'-pending')):
+                    st.caption('Check your entry · ' + ' '.join(row_cautions))
+                for caution in row_cautions:
                     caution_inputs.append((metric_key,bounds,ratings[metric_key]))
                     reference = f'Seller {display(seller.get(metric_key),unit)}'
                     if history.get(metric_key) is not None:
@@ -405,6 +416,8 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
         if rows:
             for column, heading in zip(st.columns(widths,gap='small'),headers):
                 column.markdown(f'**{heading}**')
+                if first and heading in ASSESSMENT_GUIDE:
+                    column.caption(ASSESSMENT_GUIDE[heading])
         else:
             st.info('No assumptions have enough reliable data to score.')
         normalised = None
@@ -419,9 +432,10 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 if first and metric_key=='asking_price':
                     price_details(deal,normalised)
                 if metric_key=='downside':
+                    st.caption('Check 10 uses growth, margin, exit multiple and invested equity. The other assessment '
+                               'ranges inform your judgement. You can apply the AFTER growth and margin minima using Prefill.')
                     if not second:
                         if first:
-                            st.caption('This scenario uses selected growth and margin assumptions plus separate investment and exit inputs.')
                             if st.button('Prefill downside assumptions from my AFTER assessment',key=key+'-prefill'):
                                 values = downside_prefill(ranges)
                                 for index,label in enumerate(FIVE_YEAR_INPUTS):

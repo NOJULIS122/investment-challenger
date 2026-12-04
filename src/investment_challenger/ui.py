@@ -11,7 +11,7 @@ import streamlit as st
 
 from .admin import admin_page, assignments, case_digests
 from .config import EVALUATION_THRESHOLDS, Thresholds
-from .expert_ui import assessment_table, result_legend, store
+from .expert_ui import ASSESSMENT_GUIDE, assessment_table, result_legend, store
 from .deal_ui import scenario_snapshot_rows
 from .investor_workbook import read_investor_workbook
 from .text import TEXT as T, WORKFLOW as W
@@ -218,6 +218,7 @@ def render_app():
         comparison = [r for _,r in rows]
         feedback = [['Statement','Rating'],*zip(W['feedback'],second['feedback'])]
         tables = {'Assessment':records_table(comparison),'Final feedback':feedback,'Key findings':records_table(findings)}
+        tables = {'How to read the assessment':[['Section','What it shows'],*ASSESSMENT_GUIDE.items()],**tables}
         if first.get('downside') or second.get('downside'):
             tables['Downside scenarios'] = records_table(scenario_snapshot_rows(first.get('downside'),
                                                                                 second.get('downside')))

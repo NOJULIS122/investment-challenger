@@ -49,20 +49,21 @@ def classify(value, benchmark: AggregateBenchmark | None, thresholds=Thresholds(
 
 def numerical_signal(value, peer, threshold_values, tail, unit):
     """Describe the seller's numerical position independently of comparability."""
-    outcome = peer.get('Reference warning') or peer.get('Status')
-    if value is None or outcome not in ('Amber','Red','No percentile warning'):
+    if value is None:
         return ''
     thresholds = Thresholds(**threshold_values)
-    if tail=='high':
-        cut = thresholds.high_red if outcome=='Red' else thresholds.high_amber
-        relation = 'At or below' if outcome=='No percentile warning' else 'Above'
-    else:
-        cut = thresholds.low_red if outcome=='Red' else thresholds.low_amber
-        relation = 'At or above' if outcome=='No percentile warning' else 'Below'
-    limit = peer.get(f'P{cut}')
-    if limit is None:
-        limit = (peer.get('Distribution') or {}).get(f'P{cut}')
-    if limit is None:
-        return ''
+    high = tail=='high'
+    amber,red = (thresholds.high_amber,thresholds.high_red) if high else (thresholds.low_amber,thresholds.low_red)
+    distribution = peer.get('Distribution') or {}
     suffix = unit if unit in ('%','×') else f' {unit}'
-    return f'{relation} P{cut} ({value:,.2f}{suffix} vs {limit:,.2f}{suffix})'
+    for cut in (red,amber):
+        limit = peer.get(f'P{cut}')
+        if limit is None:
+            limit = distribution.get(f'P{cut}')
+        if limit is None:
+            continue
+        crosses = value>limit if high else value<limit
+        if crosses or cut==amber:
+            relation = ('Above' if high else 'Below') if crosses else ('At or below' if high else 'At or above')
+            return f'{relation} P{cut} ({value:,.2f}{suffix} vs {limit:,.2f}{suffix})'
+    return ''
