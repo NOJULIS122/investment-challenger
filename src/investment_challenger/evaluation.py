@@ -11,6 +11,26 @@ class EvaluationStore:
         self.path = str(path)
         with sqlite3.connect(self.path) as db:
             db.execute("CREATE TABLE IF NOT EXISTS submissions (expert TEXT, case_id TEXT, stage INTEGER, payload TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(expert, case_id, stage))")
+            db.execute("CREATE TABLE IF NOT EXISTS after_range_drafts (expert TEXT, case_id TEXT, "
+                       "payload TEXT NOT NULL, PRIMARY KEY(expert, case_id))")
+
+    def save_after_ranges(self, expert, case_id, ranges):
+        """Save editable Stage 2 ranges without changing either locked submission."""
+        payload = json.dumps(ranges,allow_nan=False)
+        with sqlite3.connect(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            stages = {row[0] for row in db.execute(
+                "SELECT stage FROM submissions WHERE expert=? AND case_id=?", (expert,case_id))}
+            if stages!={1}:
+                raise ValueError('AFTER ranges can only be saved between the two submissions.')
+            db.execute("INSERT INTO after_range_drafts VALUES(?,?,?) ON CONFLICT(expert,case_id) "
+                       "DO UPDATE SET payload=excluded.payload",(expert,case_id,payload))
+
+    def load_after_ranges(self, expert, case_id):
+        with sqlite3.connect(self.path) as db:
+            row = db.execute("SELECT payload FROM after_range_drafts WHERE expert=? AND case_id=?",
+                             (expert,case_id)).fetchone()
+        return None if row is None else json.loads(row[0])
 
     def submit(self, expert: str, case_id: str, stage: int, ratings: dict, feedback=None, *,
                ranges=None, review=None, thresholds=None, downside=None, revision_notes=None, range_notes=None):
@@ -51,6 +71,8 @@ class EvaluationStore:
                     raise ValueError("Locked Stage 1 with matching assumptions required.")
             try:
                 db.execute("INSERT INTO submissions(expert,case_id,stage,payload) VALUES(?,?,?,?)", (expert,case_id,stage,payload))
+                if stage==2:
+                    db.execute("DELETE FROM after_range_drafts WHERE expert=? AND case_id=?",(expert,case_id))
             except sqlite3.IntegrityError as exc:
                 raise ValueError("Submission is locked and cannot be overwritten.") from exc
 

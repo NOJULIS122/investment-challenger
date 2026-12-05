@@ -1,4 +1,5 @@
 """Review possible entry mistakes separately from hard input constraints."""
+import re
 from math import isfinite
 
 NONNEGATIVE = {'staff','productivity','capex','asking_price','downside'}
@@ -16,36 +17,69 @@ def range_error(metric, lower, upper):
     return ''
 
 
-def range_warnings(unit,bounds,rating,seller,history,peer=None):
-    """Use conservative scale checks so legitimate downside opinions can be saved."""
+ATTENTION_LEVELS = ('Normal', 'Attention', 'High attention', 'Possible input error')
+
+
+def peer_percentiles(peer):
+    """Read the exact cutoffs available in the active or saved review."""
+    peer = peer or {}
+    archived = {key:float(value) for key,value in
+                re.findall(r'(P\d+):\s*(-?\d+(?:\.\d+)?)',peer.get('Standard percentiles') or '')}
+    values = {**archived,**peer,**(peer.get('Distribution') or {})}
+    return {key: values[key] for key in ('P10','P25','P50','P75','P90')
+            if values.get(key) is not None and isfinite(values[key])}
+
+
+def range_attention(unit,bounds,rating,seller,history,peer=None):
+    """Compare the nearest end of the range with like-for-like reference values."""
+    if bounds is None:
+        return {'level':'Normal','message':'','confirm_rating':False}
     lower,upper = bounds
-    anchors = [abs(value) for value in (seller,history) if value is not None and value!=0]
-    endpoint = max(abs(lower),abs(upper))
-    warnings = []
-    if unit.startswith(('€','EUR')) and anchors:
-        if endpoint<=min(anchors)/10 or (min(abs(lower),abs(upper))>=max(anchors)*10 and lower*upper>0):
-            warnings.append('Possible unit or decimal error.')
-    low = False
-    if unit=='%' and seller is not None and seller>0 and seller-upper>=3 and upper<=seller/2:
-        low = True
-        warnings.append(f'Even the top of your range ({upper:g}%) is {seller-upper:.2f} percentage points '
-                        'below the seller forecast. What evidence supports this lower assumption?')
-    if unit=='%' and peer:
-        p25 = (peer.get('Distribution') or {}).get('P25')
-        if p25 is None:
-            p25 = peer.get('P25')
-        if p25 is not None and p25-upper>=3:
-            low = True
-            basis = 'indicative peer group' if peer.get('Accounting comparability')!='Formal' else 'matched peer group'
-            warnings.append(f'Your whole range is below P25 ({p25:.2f}%) for the {basis} '
-                            f'(n={peer["Valid peers"]}). What explains the difference?')
-    if rating==1 and seller is not None:
-        distance = max(lower-seller,seller-upper,0)
-        floor = 10 if unit=='%' else (0.5 if unit=='×' else None)
-        threshold = max(abs(seller)*.5,floor or 0)
-        if distance>0 and (distance>=threshold or low):
-            warnings.append('Your range differs substantially from the seller figure. Confirm your concern rating of 1.')
-    return warnings
+    anchors = {name:value for name,value in (('seller forecast',seller),('company history',history))
+               if value is not None and isfinite(value)}
+    cuts = peer_percentiles(peer)
+    basis = 'indicative peer' if peer and peer.get('Accounting comparability')!='Formal' else 'peer'
+    money = unit.startswith(('€','EUR'))
+    magnitudes = [abs(value) for value in anchors.values() if value and lower*value>=0 and upper*value>=0]
+    scale_error = money and bool(magnitudes) and (
+        max(abs(lower),abs(upper))<=min(magnitudes)/10
+        or (lower*upper>0 and min(abs(lower),abs(upper))>=max(magnitudes)*10)
+    )
+    signals = []
+    for direction,endpoint,sign,outer,typical in (
+        ('below',upper,1,'P10','P25'),('above',lower,-1,'P90','P75')
+    ):
+        def material(reference, fraction, percentage_floor):
+            distance = sign*(reference-endpoint)
+            floor = percentage_floor if unit=='%' else .5 if unit=='×' else .01
+            return distance >= max(floor,abs(reference)*fraction)
+
+        references = [name for name,value in anchors.items() if material(value,.35,1.5)]
+        high = any(material(value,.65,8) for value in anchors.values())
+        if outer in cuts and material(cuts[outer],.15,1.5):
+            high = True
+            references.append(f'{basis} {outer}')
+        elif typical in cuts and material(cuts[typical],.05,.5):
+            references.append(f'{basis} {typical}')
+        elif references and 'P50' in cuts and material(cuts['P50'],.25,1.5):
+            references.append(f'{basis} median (P50)')
+        if references:
+            signals.append((2 if high else 1,direction,references))
+    if scale_error:
+        level = 'Possible input error'
+        message = f'Check the unit or decimal place. The entire range differs in scale from the workbook figures. Enter the amount in {unit}.'
+    elif signals:
+        severity,direction,references = max(signals,key=lambda item:(item[0],len(item[2])))
+        level = ATTENTION_LEVELS[severity]
+        sources = ' and '.join(references) if len(references)<3 else ', '.join(references[:-1])+' and '+references[-1]
+        qualifier = 'substantially' if severity==2 else 'significantly'
+        message = (f'Your entire range is {qualifier} {direction} the {sources}. '
+                   'Is this intentional? What evidence supports it?')
+    else:
+        level,message = 'Normal',''
+    seller_differs = 'seller forecast' in {ref for _,_,refs in signals for ref in refs}
+    confirm_rating = rating==1 and (scale_error or seller_differs)
+    return {'level':level,'message':message,'confirm_rating':confirm_rating}
 
 
 def downside_prefill(ranges):
@@ -82,9 +116,10 @@ def downside_warnings(scenario,seller,workbook_defaults,asking_ev,entry_multiple
     elif inputs.get(multiple) is not None and entry_multiple and inputs[multiple]>=entry_multiple*2:
         warnings.append(f'The exit multiple is at least twice the indicative asking multiple ({entry_multiple:.2f}×). '
                         'What supports that higher valuation in a downside case?')
+    financing = scenario.get('financing') or {}
     equity = inputs.get('Initial equity investment (€m)')
-    if equity is not None and equity>0 and asking_ev is not None and asking_ev>0 and equity*1000<asking_ev*.01:
-        warnings.append('Initial equity is below 1% of the asking enterprise value. Verify the €m input and explain funding.')
+    if not financing.get('mode')=='bridge' and equity is not None and equity>0 and asking_ev is not None and asking_ev>0 and equity*1000<asking_ev*.10:
+        warnings.append('Manually entered sponsor equity is below 10% of asking EV. Verify the €m input and explain the remaining funding.')
     if results.get('exit_equity')==0:
         warnings.append('The scenario leaves zero equity proceeds at exit. Check the operating and financing assumptions.')
     return warnings

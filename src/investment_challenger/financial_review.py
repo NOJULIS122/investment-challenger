@@ -91,6 +91,32 @@ def five_year_defaults(case):
     return defaults
 
 
+ENTRY_BRIDGE_FIELDS = ('Entry enterprise value (€m)','Entry net debt (€m)','Transaction costs (€m)',
+                       'Acquisition debt financing (€m)')
+
+
+def entry_financing(inputs, refinance, exit_debt):
+    """Bridge the purchase of seller equity to the sponsor's initial investment in €m."""
+    bridge = {'mode':'bridge','inputs':dict(inputs),'refinance':refinance,'sponsor_equity':None}
+    missing = [field for field in ENTRY_BRIDGE_FIELDS if inputs.get(field) is None]
+    if missing:
+        return {**bridge,'gap':'Missing scenario inputs · '+', '.join(missing)+'.'}
+    ev,net_debt,costs,debt = (inputs[field] for field in ENTRY_BRIDGE_FIELDS)
+    if not all(isfinite(x) for x in (ev,net_debt,costs,debt)) or ev<=0 or costs<0 or debt<0:
+        return {**bridge,'gap':'Invalid scenario inputs · Entry EV must be positive, and costs and acquisition debt must be nonnegative.'}
+    price = ev-net_debt
+    settlement = net_debt if refinance else 0
+    uses = price+settlement+costs
+    equity = uses-debt
+    bridge.update(equity_purchase_price=price,net_debt_settlement=settlement,total_uses=uses)
+    if price<0 or equity<=0 or not isfinite(uses):
+        return {**bridge,'gap':'Invalid scenario inputs · Review the seller equity purchase price and enter financing that leaves positive sponsor equity.'}
+    bridge['sponsor_equity'] = equity
+    if exit_debt is None and (debt>0 or (not refinance and net_debt>0)):
+        return {**bridge,'gap':'Missing scenario inputs · Enter exit debt explicitly, including zero if you expect full repayment.'}
+    return {**bridge,'gap':None}
+
+
 def five_year_downside(case, inputs):
     """Convert editable euro millions to the existing model's euro thousands."""
     fields = {**FIVE_YEAR_INPUTS,**OPTIONAL_SCENARIO_INPUTS}

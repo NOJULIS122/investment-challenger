@@ -11,7 +11,7 @@ import streamlit as st
 
 from .admin import admin_page, assignments, case_digests
 from .config import EVALUATION_THRESHOLDS, Thresholds
-from .expert_ui import ASSESSMENT_GUIDE, assessment_table, result_legend, store
+from .expert_ui import ASSESSMENT_GUIDE, assessment_table, store
 from .deal_ui import scenario_snapshot_rows
 from .investor_workbook import read_investor_workbook
 from .text import TEXT as T, WORKFLOW as W
@@ -28,7 +28,6 @@ CATALOG = ROOT / 'data/processed/orbis_peers.json'
 
 def sheets(case,digest):
     src = case.source
-    st.subheader('Review financials')
     st.write(str(src.profile.get('Company','Company financial package')))
     options = ['P&L','Business plan','Balance sheet','Fixed assets','Cash flow',
                'EBITDA adjustments','Net debt & NWC','KPIs','Company profile','Read me','Data room index']
@@ -128,14 +127,7 @@ def details(review):
                 st.caption(message)
 
 
-def render_app():
-    st.set_page_config(page_title=T['title'],layout='wide')
-    st.title(T['title'])
-    st.caption(T['intro'])
-    if st.query_params.get('mode')=='admin':
-        admin_page()
-        return
-
+def workflow_intro():
     st.markdown(
         '1. **Upload the financial package.** Read the worksheets as provided, or turn on '
         '**Calculate in browser** to edit a working copy and run your own calculations.\n'
@@ -146,9 +138,21 @@ def render_app():
         'the bottom of the form whether the tool helped.'
     )
 
+
+def render_app():
+    st.set_page_config(page_title=T['title'],layout='wide')
+    st.title(T['title'])
+    st.caption(T['intro'])
+    if st.query_params.get('mode')=='admin':
+        admin_page()
+        return
+
+    introduction = st.container()
     st.subheader('Upload financial package')
     file = st.file_uploader('Excel financial package',type=['xlsx'], label_visibility='collapsed')
     if file is None:
+        with introduction:
+            workflow_intro()
         st.caption('Choose one Excel workbook to review its financials and assess the seller’s plan.')
         return
     content = file.getvalue()
@@ -173,12 +177,18 @@ def render_app():
     except (ValueError,OSError,KeyError,IndexError,TypeError,SyntaxError) as exc:
         st.error(f'Workbook import failed. {exc}')
         return
-    st.success(f'{file.name} · {len(case.source.rows)} worksheets imported')
     first,second = [db.load(expert,digest,stage) for stage in (1,2)]
+    if first is None:
+        with introduction:
+            workflow_intro()
+        st.success(f'{file.name} · {len(case.source.rows)} worksheets imported')
+    else:
+        st.caption(f'{file.name} · {len(case.source.rows)} worksheets imported')
     edit_workbook = st.toggle('Calculate in browser',key=f'edit-workbook-{digest}',
                               help='Open an editable copy with Excel-style formulas and sheet tabs.')
     if not edit_workbook:
-        sheets(case,digest)
+        with st.expander('Review financials',expanded=first is None):
+            sheets(case,digest)
     try:
         if st.session_state.excel_copy is None:
             st.session_state.excel_copy = working_copy(content,case.actuals.index,case.plan.index)
@@ -195,8 +205,6 @@ def render_app():
                'Stage 2 · Compare and revise' if second is None else 'Assessment complete')
     if first is None:
         st.write('Assess the seller’s assumptions first. Confirm your answers to reveal the comparison in this table.')
-    else:
-        st.caption('Your original answers are locked. Tool findings appear alongside them.')
     revealed = reveal(case,digest,expert,research,second) if first else None
     review = core_review(revealed) if revealed else None
     peer_review = review
@@ -206,12 +214,8 @@ def render_app():
         # A completed cloud assessment can predate the catalog. Restore browsing
         # against today's catalog without changing the saved results or ratings.
         peer_review = analyse(case,digest,Thresholds(**review['thresholds']),CATALOG)
-    if review:
-        result_legend()
     rows = assessment_table(case,expert,digest,db,first,review,second,(revealed or {}).get('deal'),
-                            peer_review=peer_review)
-    if review:
-        details(review)
+                            peer_review=peer_review,evidence=details)
     if second:
         findings = key_findings(review)
         gaps = [item for item in review.get('assessment_availability',{}).values() if item['Gap']]
