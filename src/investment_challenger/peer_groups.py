@@ -40,6 +40,17 @@ def candidate_hierarchy(industry, revenue_group, fallback_mapping=None):
             yield related,revenue_group,4
 
 
+def draft2_hierarchy(industry, revenue_group, fallback_mapping=None):
+    """Keep the original revenue band and start at the two-digit division."""
+    industries = industry_hierarchy(industry,fallback_mapping)
+    code = industries[0]
+    division = code[:2] if code.isdecimal() else code
+    yield division,revenue_group,2
+    for related in industries:
+        if related not in (code,division):
+            yield related,revenue_group,4
+
+
 def preceding_five_year_window(period):
     """Use only the immediately preceding cohort and keep the five-year horizon."""
     try:
@@ -51,9 +62,10 @@ def preceding_five_year_window(period):
 
 def select_peer_group(aggregates, *, industry, metric, revenue_group, period,
                       price_basis, units, accounting_basis, definition,
-                      fallback_mapping=None) -> PeerSelection:
+                      fallback_mapping=None, draft2=False) -> PeerSelection:
     """Fallback map names a separately supplied related-industry aggregate."""
-    candidates = list(candidate_hierarchy(industry,revenue_group,fallback_mapping))
+    hierarchy = draft2_hierarchy if draft2 else candidate_hierarchy
+    candidates = list(hierarchy(industry,revenue_group,fallback_mapping))
     for candidate, band, level in candidates:
         matches = [b for b in aggregates if (b.industry, b.metric, b.revenue_group, b.period, b.price_basis, b.units, b.accounting_basis, b.definition) == (candidate, metric, band, period, price_basis, units, accounting_basis, definition)]
         if len(matches) > 1:

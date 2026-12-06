@@ -62,7 +62,13 @@ class EvaluationStore:
 
 def compare_submissions(first, second, planted=()):
     """Summarize paired ratings and compare initial judgments to each threshold."""
-    peers = {row.get('Key'):row for row in (second.get('review') or {}).get('peers', [])}
+    review = second.get('review') or {}
+    records = review.get('peers',[])
+    peers = {row.get('Key'):row for row in records}
+    if review.get('peer_policy')=='draft2':
+        peers = {}
+        for row in sorted(records,key=lambda item:item.get('Accounting comparability')!='Formal'):
+            peers.setdefault(row.get('Key'),row)
     availability = (second.get('review') or {}).get('assessment_availability',{})
     changes, agreement = [], []
     for key, before in first['ratings'].items():

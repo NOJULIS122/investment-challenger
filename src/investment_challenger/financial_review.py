@@ -23,6 +23,10 @@ def year_kpis(case):
                 return None if result.value is None else 100*result.value
             rows.append({'Year':int(year),'Period':kind,'Revenue':clean(rev),'EBITDA':clean(row.get('EBITDA')),
                          'Revenue growth (%)':pct(c.revenue_cagr(prior,rev,1)),
+                         'CAPEX (€k)':clean(row.get('CAPEX')),'Depreciation (€k)':clean(row.get('Depreciation')),
+                         'EBIT (€k)':clean(row.get('EBIT')),'D&A (€k)':clean(row.get('D&A')),
+                         'Operating NWC change (€k)':clean(row.get('Change in operating NWC')),
+                         'Operating tax rate (%)':None if clean(row.get('Tax rate')) is None else 100*row['Tax rate'],
                          'EBITDA margin (%)':pct(c.ebitda_margin(row.get('EBITDA'),rev)),
                          'EBIT margin (%)':pct(c.ebitda_margin(row.get('EBIT'),rev)),
                          'Staff costs (%)':pct(c.staff_cost_ratio(row.get('Staff costs'),rev)),
@@ -38,9 +42,10 @@ def year_kpis(case):
                          'Seller FCFF':clean(row.get('Seller FCFF')),
                          'FCFF':c.fcff(row.get('EBIT'),row.get('Tax rate'),row.get('D&A'),row.get('CAPEX'),
                                        row.get('Change in operating NWC')).value})
+            da = clean(row.get('D&A'))
             rows[-1]['FCFF using trade NWC proxy'] = c.fcff(
                 row.get('EBIT'), row.get('Tax rate'),
-                row.get('D&A', row.get('Depreciation')), row.get('CAPEX'),
+                row.get('Depreciation') if da is None else da, row.get('CAPEX'),
                 row.get('Change in trade NWC')).value
             independent, seller = rows[-1]['FCFF'], rows[-1]['Seller FCFF']
             rows[-1]['FCFF difference'] = independent-seller if None not in (independent,seller) else None

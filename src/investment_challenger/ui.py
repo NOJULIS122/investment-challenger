@@ -11,12 +11,14 @@ import streamlit as st
 
 from .admin import admin_page, assignments, case_digests
 from .config import EVALUATION_THRESHOLDS, Thresholds
-from .expert_ui import ASSESSMENT_GUIDE, assessment_table, result_legend, store
+from .expert_ui import ASSESSMENT_GUIDE, assessment_table, store
 from .deal_ui import scenario_snapshot_rows
+from .deal_review import deal_check_rows, deal_results
 from .investor_workbook import read_investor_workbook
 from .text import TEXT as T, WORKFLOW as W
 from .workbook_review import analyse
 from .findings import key_findings
+from .seller_review_ui import seller_findings, show_seller_analysis
 from .financial_chart import show_financial_chart
 from .reporting import excel_report, pdf_report, records_table
 from .working_copy import working_copy
@@ -81,8 +83,16 @@ def setup_participant():
 
 
 def reveal(case,digest,expert,research,second):
-    if second and (second.get('review') or {}).get('checks'):
-        return second['review']
+    if second and (saved := second.get('review')) and saved.get('checks'):
+        if saved.get('peer_policy')=='draft2' and not any(
+            'catalog is unavailable' in item.get('Reason','') for item in saved['peers']
+        ):
+            if 'deal' in saved:
+                return saved
+            deal = deal_results(case)
+            return {**saved,'deal':deal,'checks':[*saved['checks'],*deal_check_rows(deal)]}
+        st.caption('Financial findings below use the original workbook and current catalog. Your saved assessment is unchanged.')
+        return analyse(case,digest,Thresholds(**saved['thresholds']),CATALOG,draft2=True)
     prefix = f'{expert}-{digest}'
     thresholds = EVALUATION_THRESHOLDS
     if not research:
@@ -96,7 +106,7 @@ def reveal(case,digest,expert,research,second):
             except ValueError as exc:
                 st.error(str(exc))
                 st.stop()
-    return analyse(case,digest,thresholds,CATALOG)
+    return analyse(case,digest,thresholds,CATALOG,draft2=True)
 
 
 def core_review(review):
@@ -173,12 +183,19 @@ def render_app():
     except (ValueError,OSError,KeyError,IndexError,TypeError,SyntaxError) as exc:
         st.error(f'Workbook import failed. {exc}')
         return
-    st.success(f'{file.name} · {len(case.source.rows)} worksheets imported')
     first,second = [db.load(expert,digest,stage) for stage in (1,2)]
+    if first:
+        st.caption(f'{file.name} · {len(case.source.rows)} worksheets imported')
+    else:
+        st.success(f'{file.name} · {len(case.source.rows)} worksheets imported')
     edit_workbook = st.toggle('Calculate in browser',key=f'edit-workbook-{digest}',
                               help='Open an editable copy with Excel-style formulas and sheet tabs.')
     if not edit_workbook:
-        sheets(case,digest)
+        if first:
+            with st.expander('Review the uploaded financial workbook'):
+                sheets(case,digest)
+        else:
+            sheets(case,digest)
     try:
         if st.session_state.excel_copy is None:
             st.session_state.excel_copy = working_copy(content,case.actuals.index,case.plan.index)
@@ -199,25 +216,19 @@ def render_app():
         st.caption('Your original answers are locked. Tool findings appear alongside them.')
     revealed = reveal(case,digest,expert,research,second) if first else None
     review = core_review(revealed) if revealed else None
-    peer_review = review
-    if second and review and CATALOG.is_file() and any(
-        'catalog is unavailable' in item.get('Reason','') for item in review['peers']
-    ):
-        # A completed cloud assessment can predate the catalog. Restore browsing
-        # against today's catalog without changing the saved results or ratings.
-        peer_review = analyse(case,digest,Thresholds(**review['thresholds']),CATALOG)
-    if review:
-        result_legend()
-    rows = assessment_table(case,expert,digest,db,first,review,second,(revealed or {}).get('deal'),
-                            peer_review=peer_review)
+    if revealed:
+        show_seller_analysis(revealed,revealed['deal'],first,second,f'assessment-{expert}-{digest}-2')
     if review:
         details(review)
+    rows = assessment_table(case,expert,digest,db,first,review,second,(revealed or {}).get('deal'))
     if second:
         findings = key_findings(review)
         gaps = [item for item in review.get('assessment_availability',{}).values() if item['Gap']]
         comparison = [r for _,r in rows]
         feedback = [['Statement','Rating'],*zip(W['feedback'],second['feedback'])]
-        tables = {'Assessment':records_table(comparison),'Final feedback':feedback,'Key findings':records_table(findings)}
+        headlines = [summary for _,summary,*_ in seller_findings(revealed,revealed['deal'],first,second)]
+        tables = {'Seller financial analysis':records_table(headlines),'Assessment':records_table(comparison),
+                  'Final feedback':feedback,'Key findings':records_table(findings)}
         tables = {'How to read the assessment':[['Section','What it shows'],*ASSESSMENT_GUIDE.items()],**tables}
         if first.get('downside') or second.get('downside'):
             tables['Downside scenarios'] = records_table(scenario_snapshot_rows(first.get('downside'),

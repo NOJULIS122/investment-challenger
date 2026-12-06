@@ -26,6 +26,12 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     app.query_params.update({'mode': 'evaluation', 'expert': token})
     app.run().file_uploader[0].set_value(('synthetic.xlsx', workbook, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).run()
     assert not app.exception
+    sections = [item.value for item in app.subheader]
+    assert sections.index('Main financial assessment') < sections.index('Investor assessment')
+    overview = next(item.value for item in app.dataframe if 'Orbis peer comparison' in item.value)
+    assert len(overview) == 10
+    assert overview.iloc[0]['Tool finding'] == 'Reference only'
+    assert overview.iloc[3]['Tool finding'] == 'Cannot check'
     growth = next(panel for panel in app.expander if panel.label == 'View peers (62)')
     named = [element.value for element in growth.dataframe if 'Company name' in element.value]
     assert {len(table) for table in named} >= {62, 59}

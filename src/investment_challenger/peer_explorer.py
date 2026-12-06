@@ -17,7 +17,7 @@ CATALOG = ROOT/'data/processed/orbis_peers.json'
 PUBLISHED_MASTER = ROOT/'data/published/orbis_named_peers.csv.gz'
 CPI = ROOT/'config/cpi.json'
 LOOKUP_CODE = tuple(Path(__file__).with_name(name) for name in ('orbis_members.py','orbis_windows.py'))
-RELATED_METRICS = {'growth': ('growth', 'real_growth'), 'margin': ('margin', 'margin_change')}
+RELATED_METRICS = {'growth': ('growth', 'real_growth'), 'margin': ('margin', 'margin_change'), 'staff': ('staff','materials')}
 DEAL_PEER_NOTES = {
     'adjusted_ebitda': 'This check uses the company’s adjustment bridge and supporting evidence.',
     'asking_price': 'This check uses comparable deal or market multiples when available. Open Review asking price and comparables for details.',
@@ -53,7 +53,7 @@ def explorer_rows(review, metric=None):
             'Historical period':peer.get('Benchmark period') or peer.get('Period'),
             'Accounting basis':peer.get('Comparison basis'),
             'Price basis':'Real' if peer['Key']=='real_growth' else 'Nominal',
-            'Comparison':peer.get('Accounting comparability'),
+            'Comparison':peer.get('Accounting comparability'), 'Tool status':peer.get('Status'),
             'Numerical signal':numerical_signal(seller.get(peer['Assumption']),peer,review.get('thresholds',{}),tail,unit),
             'Comparison reason':peer.get('Reason'),
             'Fallback level':peer.get('Fallback level'),
@@ -137,7 +137,7 @@ def show_peer_distribution(candidates, peers):
                 st.caption(peer['Reason'])
             if candidate['Numerical signal']:
                 st.caption('Numerical signal · '+candidate['Numerical signal'])
-            cuts = [f'{p} {candidate[p]:.2f}' for p in ('P25','P50','P75','P90') if candidate[p] is not None]
+            cuts = [f'{p} {candidate[p]:.2f}' for p in ('P10','P25','P50','P75','P90') if candidate[p] is not None]
             st.caption(' · '.join(cuts))
             try:
                 details = member_table(*files,versions,peer)

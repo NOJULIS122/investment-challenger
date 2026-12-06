@@ -9,7 +9,7 @@ from . import calculations as calc
 from .benchmarks import AggregateBenchmark, classify
 from .supplied_inflation import FILENAME, supplied_references
 from .check_availability import availability, inconsistent_inputs
-from .peer_groups import candidate_hierarchy, preceding_five_year_window, select_peer_group
+from .peer_groups import candidate_hierarchy, draft2_hierarchy, preceding_five_year_window, select_peer_group
 from .financial_review import year_kpis, detailed_checks, profile_amount
 from .deal_review import deal_check_rows, deal_results
 
@@ -91,7 +91,7 @@ PEER_GAPS = {
 }
 
 
-def peer_rows(case_id, planned, thresholds, catalog, context=None):
+def peer_rows(case_id, planned, thresholds, catalog, context=None, *, draft2=False):
     """Researcher-supplied, approved aggregate catalog. Missing matches stay unavailable."""
     result = []
     context = context or {}
@@ -113,7 +113,8 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None):
                      else (requested_basis,) if requested_basis else ('Unconsolidated','Consolidated'))
             industry = request['industry']
             fallback = catalog.get('fallbacks', {})
-            attempts = list(candidate_hierarchy(industry,request['revenue_group'],fallback))
+            hierarchy = draft2_hierarchy if draft2 else candidate_hierarchy
+            attempts = list(hierarchy(industry,request['revenue_group'],fallback))
             keys = {(code,band) for code,band,_ in attempts}
             labels = catalog.get('industry_labels',{})
             records = []
@@ -128,7 +129,7 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None):
                         'Industry match':'Yes' if exact else 'No','Band match':'Yes' if band else 'No','Period match':'Yes' if window else 'No',
                         'Available peers':max((b.sample_size for b in window), default=None)}
                 selected = select_peer_group(window, metric=metric, units=unit, price_basis=price,
-                                             accounting_basis=basis, fallback_mapping=fallback, **request)
+                                             accounting_basis=basis, fallback_mapping=fallback, draft2=draft2, **request)
                 b = selected.benchmark
                 below = {(r['industry'],r['revenue_group']):r['sample_size'] for r in catalog.get('coverage_below_minimum',[])
                          if r['metric']==metric and r['price_basis']==price and r['accounting_basis']==basis
@@ -150,7 +151,7 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None):
                     if previous:
                         selected = select_peer_group(
                             band, metric=metric, units=unit, price_basis=price,
-                            accounting_basis=basis, fallback_mapping=fallback,
+                            accounting_basis=basis, fallback_mapping=fallback, draft2=draft2,
                             **{**request,'period':previous})
                         b = selected.benchmark
                 if b:
@@ -170,7 +171,7 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None):
                                  'Level':level, 'Selected revenue bands':b.revenue_group,
                                  'Revenue composition':b.revenue_composition,
                                  'Industry description':labels.get(b.industry,b.industry.removeprefix('Related: ').capitalize()),
-                                 'Distribution':{f'P{p}':b.percentiles[p] for p in (25,50,75,90) if p in b.percentiles},
+                                 'Distribution':{f'P{p}':b.percentiles[p] for p in (10,25,50,75,90) if p in b.percentiles},
                                  'Standard percentiles':', '.join(f'P{p}: {b.percentiles[p]:.2f}'
                                                                   for p in (10,25,75,90) if p in b.percentiles),
                                  'Accounting comparability':'Formal' if comparable else 'Indicative',
@@ -217,7 +218,7 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None):
     return result
 
 
-def analyse(case, case_id, thresholds, catalog_path, scenario_overrides=None):
+def analyse(case, case_id, thresholds, catalog_path, scenario_overrides=None, *, draft2=False):
     actual, planned = financial_metrics(case)
     failures = inconsistent_inputs(case)
     for key in failures:
@@ -240,7 +241,19 @@ def analyse(case, case_id, thresholds, catalog_path, scenario_overrides=None):
             catalog = json.loads(Path(catalog_path).read_text())
         requests, context = automatic_requests(case)
         catalog.setdefault('cases', {}).setdefault(case_id, requests)
-        peers = peer_rows(case_id, planned, thresholds, catalog, context)
+        peers = peer_rows(case_id, planned, thresholds, catalog, context, draft2=draft2)
+        if draft2:
+            identities = {(r['Key'],r.get('Group'),r.get('Selected revenue bands'),r.get('Benchmark period'),
+                           r.get('Comparison basis')) for r in peers}
+            for record in peer_rows(case_id,planned,thresholds,catalog,context):
+                identity = (record['Key'],record.get('Group'),record.get('Selected revenue bands'),
+                            record.get('Benchmark period'),record.get('Comparison basis'))
+                if (identity not in identities and record.get('Valid peers')
+                        and record['Selected revenue bands']!=record['Size']):
+                    peers.append({**record,'Status':'Review','Reference warning':record['Reference warning'] or record['Status'],
+                                  'Accounting comparability':'Indicative','Fallback level':'Adjacent revenue bands · sensitivity',
+                                  'Reason':'Reference only. This cohort expands the starting revenue band and is available for sensitivity only. '
+                                           +record['Reason'].removeprefix('Reference only. ')})
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         issue = 'Cannot check peer comparisons. The approved aggregate catalog could not be read.'
         peers = peer_rows(case_id, planned, thresholds, {})
@@ -277,7 +290,7 @@ def analyse(case, case_id, thresholds, catalog_path, scenario_overrides=None):
     findings.extend(r['Check'] + '. ' + r['Explanation'] for r in checks if r['Status']=='Cannot check')
     if issue:
         findings.append(issue)
-    return {'case_id': case_id, 'thresholds': asdict(thresholds), 'metrics': rows,
+    return {'case_id': case_id, 'peer_policy':'draft2' if draft2 else 'extended', 'thresholds': asdict(thresholds), 'metrics': rows,
             'historical_years': [int(a.index[0]), int(a.index[-1])], 'forecast_years': [int(p.index[0]), int(p.index[-1])],
             'peers': peers, 'assessment_availability':assessment, 'working_capital_review':working_capital_review, 'supplied_growth_references':references, 'kpis': kpis, 'checks': checks, 'scenario':deal['scenario'], 'deal':deal, 'findings': findings, 'missing_inputs': list(case.unavailable)}
 
