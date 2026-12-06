@@ -170,7 +170,7 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None):
                                  'Level':level, 'Selected revenue bands':b.revenue_group,
                                  'Revenue composition':b.revenue_composition,
                                  'Industry description':labels.get(b.industry,b.industry.removeprefix('Related: ').capitalize()),
-                                 'Distribution':{f'P{p}':b.percentiles[p] for p in (10,25,50,75,90) if p in b.percentiles},
+                                 'Distribution':{f'P{p}':b.percentiles[p] for p in (25,50,75,90) if p in b.percentiles},
                                  'Standard percentiles':', '.join(f'P{p}: {b.percentiles[p]:.2f}'
                                                                   for p in (10,25,75,90) if p in b.percentiles),
                                  'Accounting comparability':'Formal' if comparable else 'Indicative',
