@@ -4,9 +4,9 @@ from hashlib import sha256
 from pathlib import Path
 
 import pandas as pd
-from html import escape
 import streamlit as st
 
+from .assessment_fields import DEAL_GROUPS, FIELDS, GROUPS, answer, display
 from .assessment_validation import downside_prefill, downside_warnings, range_error, range_warnings
 from .benchmarks import numerical_signal
 from .deal_review import deal_results
@@ -18,37 +18,12 @@ from .evaluation import EvaluationStore
 from .financial_review import FIVE_YEAR_INPUTS, five_year_defaults
 from .peer_explorer import selected_cohorts
 from .text import WORKFLOW as W
-from .workbook_review import MEASURES, assessment_inputs, financial_metrics
+from .seller_review_ui import result_legend, seller_findings, show_check_summary, show_check_evidence
+from .workbook_review import assessment_inputs, financial_metrics
 
-GROUPS = (
-    ('Revenue growth', 'growth', 'Revenue growth'),
-    ('EBITDA margin', 'margin', 'EBITDA margin'),
-    ('Operating costs', 'staff', 'Staff costs'),
-    ('Staff productivity', 'productivity', 'Staff productivity'),
-    ('Investment', 'capex', 'Investment'),
-    ('Working capital', 'nwc', 'Trade working capital'),
-    ('Cash flow', 'cash_flow', 'Cash flow'),
-)
-DEAL_GROUPS = (
-    ('Adjusted EBITDA','adjusted_ebitda','Adjusted EBITDA'),
-    ('Asking price','asking_price','Asking price'),
-    ('Downside case','downside','Downside case'),
-)
-FIELDS = {key:MEASURES[key] for _,key,_ in GROUPS}
-FIELDS.update(adjusted_ebitda=('Seller-adjusted EBITDA','€k','high'),
-              asking_price=('Asking enterprise value','€k','high'),
-              downside=('Downside MOIC','×','low'))
 CHECKS = {key: check for _, key, check in GROUPS}
 SHORT_LABELS = {'productivity':'Year 5 revenue / employee (€k)',
                 'cash_flow':'Year 5 seller cash flow (€k)'}
-LEGEND = (
-    ('Red', 'The plan crosses the more extreme peer threshold. Ask what evidence supports it.'),
-    ('Amber', 'The plan crosses the first peer threshold. Give this assumption a closer look.'),
-    ('No warning', 'The plan did not trigger the applicable rule. This does not establish that it is realistic.'),
-    ('Reference only', 'The peer figures provide context. The group’s scope, accounting basis or period limits comparability.'),
-    ('Review', 'Check the company’s history or the consistency of the plan. There is no formal peer warning.'),
-    ('Cannot check', 'The tool lacks a reliable input or comparison. Data gaps lists items excluded from scoring.'),
-)
 RATING = ['1','2','3','4','5','N/A']
 ASSESSMENT_GUIDE = {
     'Investor BEFORE':'Your independent range and concern rating. Locked after the first submission.',
@@ -63,20 +38,6 @@ def store(research=True):
     path = Path(os.environ.get(variable, default))
     path.parent.mkdir(parents=True, exist_ok=True)
     return EvaluationStore(path)
-
-
-def display(value, unit=''):
-    if value is None:
-        return 'Unavailable'
-    return f'{value:,.2f}{unit}' if unit in ('%','×') else f'{value:,.2f} {unit}'.strip()
-
-
-def answer(submission, key):
-    if key not in submission['ratings']:
-        return 'Not collected'
-    rating = submission['ratings'][key]
-    bounds = submission.get('ranges',{}).get(key)
-    return f'{display(bounds[0],FIELDS[key][1])} – {display(bounds[1],FIELDS[key][1])} / {rating or "N/A"}' if bounds else f'Rating {rating or "N/A"}'
 
 
 def comparison_rows(case, before, review, after=None):
@@ -207,51 +168,10 @@ def deal_assessment_rows(deal, first, second):
     return rows,flags
 
 
-def badge(status):
-    palettes = {'Red':('#fce7e7','#8c2525'),'Amber':('#fff0d6','#81530a'),
-                'Cannot check':('#eef0f3','#455364'),'Reference only':('#e4f0ff','#1e5298'),
-                'No warning':('#f1f5f4','#334b48'),'Review':('#f1f5f4','#334b48')}
-    bg,fg = palettes.get(status,palettes['Review'])
-    st.markdown(f'<span style="display:inline-block;padding:2px 8px;border-radius:5px;background:{bg};color:{fg}">'
-                f'{escape(status)}</span>',unsafe_allow_html=True)
-
-
-def result_legend():
-    with st.expander('What do the tool results mean?'):
-        for status, explanation in LEGEND:
-            badge(status)
-            st.write(explanation)
-
-
-def supplemental_cash_flow(review, availability):
-    final = review['kpis'][-1]
-    definitions = {
-        'Seller simple FCF':'Uses seller taxes and the change in trade working capital.',
-        'Recalculated simple FCF':'Uses the seller’s formula with EBITDA, CAPEX, trade working-capital movement and cash taxes.',
-        'Seller FCFF':'Seller’s reported FCFF for the same forecast year.',
-        'FCFF':'Recalculated from after-tax EBIT, D&A, CAPEX and the change in operating working capital.',
-        'FCFF using trade NWC proxy':'Uses after-tax EBIT and the change in trade NWC in place of full operating NWC. Uses forecast depreciation where full D&A is unavailable.',
-    }
-    figures = [{'Cash flow':name, 'Year 5 (€k)':final[name], 'Basis':basis}
-               for name,basis in definitions.items() if final.get(name) is not None]
-    if not figures:
-        return False
-    with st.expander('Year 5 cash-flow figures',expanded=not availability['Scored']):
-        st.dataframe(figures,hide_index=True,width='stretch',
-                     column_config={'Year 5 (€k)':st.column_config.NumberColumn(format='%.2f')})
-        reported, rebuilt = final.get('Seller simple FCF'),final.get('Recalculated simple FCF')
-        if reported is not None and rebuilt is not None:
-            st.caption('Recalculated simple FCF less seller simple FCF · '+display(rebuilt-reported,'€k'))
-        if not availability['Scored']:
-            st.caption(availability['Gap'])
-    return True
-
-
 @st.fragment
 def assessment_table(case, expert, digest, db, first, review, second, deal=None, *, peer_review=None):
     availability = (review or {}).get('assessment_availability') or assessment_inputs(case)
-    rows = [(metric,row) for metric,row in comparison_rows(case,first,review,second)
-            if availability[metric]['Scored']]
+    rows = comparison_rows(case,first,review,second)
     deal = deal if deal is not None else deal_results(case)
     deal_rows, deal_flags = deal_assessment_rows(deal,first,second)
     availability = {**availability,**deal_flags}
@@ -265,20 +185,17 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
     if peer_review is None:
         peer_review = review
     st.subheader('Investor assessment')
+    inline_findings = {}
     if first:
-        st.caption('BEFORE shows your locked first assessment. Tool findings use the original workbook. '
-                   'AFTER is your revision after reviewing the findings.')
+        inline_findings = {metric:evidence for metric,*evidence in seller_findings(peer_review,deal,first,second)}
+        st.caption('Review the finding in each row, then keep your first answer or revise it.')
+        result_legend()
     if second:
         st.success('Final assessment saved. The BEFORE and AFTER answers are locked.')
-        if peer_review is not review:
-            st.caption('Peer panels use the catalog added after this assessment was saved.')
     else:
         st.caption('1 No concern · 2 Minor · 3 Moderate · 4 Serious · 5 Very serious · N/A Unable to assess.')
-        if first:
-            st.caption('Keep original leaves the rating unchanged. Uncheck Keep first range to enter a new range.')
-        else:
-            st.caption('Use the unit shown for each assumption. For example, enter 2000 for €2 million in a €k field. '
-                       'Your first submit click checks unusual assumptions and possible entry mistakes.')
+        if not first:
+            st.caption('Ranges are optional. Use the units beside each check. For example, 2000 in a €k field means €2 million.')
     stage = 2 if first else 1
     key = f'assessment-{expert}-{digest}-{stage}'
     # Previously locked submissions may contain retired items. Carry those
@@ -311,15 +228,18 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
             st.markdown(f'**{title}**')
             st.caption(row['Financial assumption'])
         with columns[1]:
-            st.write(row['Seller plan'])
+            st.write(inline_findings[metric_key][0]['Seller assumption'] if first else row['Seller plan'])
         if first:
             with columns[2]:
                 st.write(row['Investor BEFORE'])
                 if rationale := first.get('range_notes',{}).get(metric_key):
                     st.caption(rationale)
-        with columns[3] if first else columns[2]:
+            with columns[3]:
+                show_check_summary(metric_key,inline_findings[metric_key])
+        with columns[4] if first else columns[2]:
             if not availability[metric_key]['Scored']:
-                st.caption('Assessment unavailable')
+                if metric_key!='downside':
+                    st.caption('Assessment unavailable')
                 return
             if second:
                 st.write(row['Investor AFTER'])
@@ -334,16 +254,23 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 return
             widget = f'{key}-{metric_key}'
             saved = first.get('ranges',{}).get(metric_key) if first else None
-            keep_range = bool(saved and st.checkbox('Keep first range',value=True,key=widget+'-keep-range'))
+            if first:
+                choice = st.radio(f'Answer for {label}',('Keep first answer','Revise answer'),
+                                  horizontal=True,key=widget+'-choice',label_visibility='collapsed')
+                if choice=='Keep first answer':
+                    ratings[metric_key] = first['ratings'][metric_key]
+                    if saved is not None:
+                        ranges[metric_key] = saved
+                    return
             left,right,concern = st.columns([1,1,1.4],gap='small')
             with left:
                 with st.container(key=widget+'-min-field'):
-                    lo = st.number_input('Min',value=None,key=widget+'-minimum',format='%.3f',
-                                         help=f'Realistic minimum in {unit}',disabled=keep_range)
+                    lo = st.number_input('Min',value=float(saved[0]) if saved else None,key=widget+'-minimum',format='%.3f',
+                                         help=f'Realistic minimum in {unit}')
             with right:
                 with st.container(key=widget+'-max-field'):
-                    hi = st.number_input('Max',value=None,key=widget+'-maximum',format='%.3f',
-                                         help=f'Realistic maximum in {unit}',disabled=keep_range)
+                    hi = st.number_input('Max',value=float(saved[1]) if saved else None,key=widget+'-maximum',format='%.3f',
+                                         help=f'Realistic maximum in {unit}')
             with concern:
                 with st.container(key=widget+'-rating-field'):
                     selection = st.selectbox('Concern rating', ['Keep original',*RATING] if first else RATING,
@@ -353,9 +280,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 errors.append(f'{label}: choose a concern rating or N/A.')
             ratings[metric_key] = (first['ratings'][metric_key] if selection=='Keep original' else
                                    None if selection in (None,'N/A') else int(selection))
-            if keep_range:
-                ranges[metric_key] = saved
-            elif lo is not None or hi is not None:
+            if lo is not None or hi is not None:
                 if problem:=range_error(metric_key,lo,hi):
                     if lo is None or hi is not None:
                         missing_controls.append(widget+'-min-field')
@@ -385,29 +310,35 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 if rationale:
                     revision_notes[metric_key] = rationale
 
-    headers = ('Financial assumption','Seller’s figure','Investor BEFORE',
-               'Investor AFTER') if first else (
+    headers = ('Financial assumption','Seller’s figure','Investor BEFORE','Tool finding','Investor AFTER') if first else (
                'Financial assumption','Seller’s figure','Investor BEFORE')
-    widths = [1.6,1.3,1.4,3.8] if first else [1.7,1,2.2]
+    widths = [1.35,1.25,1.2,2.7,2.3] if first else [1.7,1,2.2]
     st.html(f'<style>[class*="st-key-{key}-row-"]{{border-top:1px solid rgba(120,130,140,.35);padding-top:.75rem;}}</style>')
     form = st.container() if first else st.form(key,border=False)
     with form:
-        if rows:
-            for column, heading in zip(st.columns(widths,gap='small'),headers):
-                column.markdown(f'**{heading}**')
-        else:
-            st.info('No assumptions have enough reliable data to score.')
+        for column, heading in zip(st.columns(widths,gap='small'),headers):
+            column.markdown(f'**{heading}**')
+        normalised = None
         for number,(title,metric_key,_) in enumerate((*GROUPS,*DEAL_GROUPS),1):
-            if metric_key not in lookup:
-                continue
             with st.container(key=f'{key}-row-{metric_key}',gap='small'):
                 metric(metric_key,f'{number:02d} · {title}',st.columns(widths,gap='small'))
+                if first:
+                    normalised = show_check_evidence(peer_review,deal,metric_key,inline_findings[metric_key],key,normalised)
                 if metric_key=='downside':
-                    if first:
-                        st.markdown('**Downside investment case**')
-                    st.caption('Check 10 uses growth, margin, exit multiple and invested equity. The other assessment '
-                               'ranges inform your judgement. You can apply the AFTER growth and margin minima using Prefill.')
-                    if not second:
+                    if first and initial_scenario:
+                        units = ('%','%','×','€m')
+                        values = [display(initial_scenario['inputs'].get(label),unit)
+                                  for label,unit in zip(FIVE_YEAR_INPUTS,units)]
+                        st.caption('Investor BEFORE · '+ ' · '.join(
+                            f'{name} {value}' for name,value in zip(('growth','margin','exit multiple','equity'),values)))
+                    keep_scenario = False
+                    if first and not second and initial_scenario:
+                        choice = st.radio('Downside assumptions',('Keep first scenario','Revise scenario'),
+                                          horizontal=True,key=key+'-scenario-choice')
+                        keep_scenario = choice=='Keep first scenario'
+                    if keep_scenario:
+                        scenario = initial_scenario
+                    elif not second:
                         if first:
                             if st.button('Prefill downside assumptions from my AFTER assessment',key=key+'-prefill'):
                                 values = downside_prefill(ranges)
@@ -443,7 +374,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                                     st.caption(f'Enter {label} manually or provide the corresponding AFTER range.')
                         with st.expander('Downside references and assumptions'):
                             scenario_evidence(peer_review,initial_scenario,scenario)
-                        scenario_mapping()
+                            scenario_mapping()
                         if initial_scenario is None:
                             st.caption('This Stage 1 submission predates the downside inputs.')
                         if initial_scenario or scenario:
@@ -462,6 +393,9 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
             for item in gaps:
                 st.caption(f"{item['Check']} · {item['Gap']}")
         if second:
+            with st.expander('Saved feedback'):
+                for label,rating in zip(W['feedback'],second['feedback']):
+                    st.caption(f'{rating}/5 · {label}')
             return rows
         feedback = None
         if first:

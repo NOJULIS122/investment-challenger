@@ -18,7 +18,7 @@ from .investor_workbook import read_investor_workbook
 from .text import TEXT as T, WORKFLOW as W
 from .workbook_review import analyse
 from .findings import key_findings
-from .seller_review_ui import seller_findings, show_seller_analysis
+from .seller_review_ui import seller_findings
 from .financial_chart import show_financial_chart
 from .reporting import excel_report, pdf_report, records_table
 from .working_copy import working_copy
@@ -191,17 +191,14 @@ def render_app():
     edit_workbook = st.toggle('Calculate in browser',key=f'edit-workbook-{digest}',
                               help='Open an editable copy with Excel-style formulas and sheet tabs.')
     if not edit_workbook:
-        if first:
-            with st.expander('Review the uploaded financial workbook'):
-                sheets(case,digest)
-        else:
-            sheets(case,digest)
+        sheets(case,digest)
     try:
         if st.session_state.excel_copy is None:
             st.session_state.excel_copy = working_copy(content,case.actuals.index,case.plan.index)
         if edit_workbook:
             st.subheader('Workbook editor')
             spreadsheet_workspace(st.session_state.excel_copy,digest,file.name,case)
+            show_financial_chart(case,digest)
         st.download_button('Download Excel working copy',st.session_state.excel_copy,
                            f'{Path(file.name).stem}-working.xlsx',mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                            on_click='ignore')
@@ -216,11 +213,11 @@ def render_app():
         st.caption('Your original answers are locked. Tool findings appear alongside them.')
     revealed = reveal(case,digest,expert,research,second) if first else None
     review = core_review(revealed) if revealed else None
-    if revealed:
-        show_seller_analysis(revealed,revealed['deal'],first,second,f'assessment-{expert}-{digest}-2')
     if review:
-        details(review)
-    rows = assessment_table(case,expert,digest,db,first,review,second,(revealed or {}).get('deal'))
+        with st.expander('Workbook checks and annual calculations'):
+            details(review)
+    rows = assessment_table(case,expert,digest,db,first,review,second,(revealed or {}).get('deal'),
+                            peer_review=revealed)
     if second:
         findings = key_findings(review)
         gaps = [item for item in review.get('assessment_availability',{}).values() if item['Gap']]

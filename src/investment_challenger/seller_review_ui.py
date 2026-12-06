@@ -1,11 +1,11 @@
 """Section 6 seller analysis and supporting evidence for Stage 2."""
-from collections import Counter
+from html import escape
 
 import pandas as pd
 import streamlit as st
 
 from .deal_ui import adjusted_details, price_details
-from .expert_ui import DEAL_GROUPS, GROUPS, answer, display, result_legend, supplemental_cash_flow
+from .assessment_fields import DEAL_GROUPS, GROUPS, answer, display
 from .peer_explorer import explorer_rows, show_metric_peers
 from .workbook_review import PEER_MEASURES
 
@@ -48,7 +48,14 @@ CASH_FIELDS = (
     ('Seller simple FCF','Seller simple FCF'), ('Recalculated simple FCF','Recalculated simple FCF'),
     ('FCFF using trade NWC proxy','FCFF using trade NWC proxy'),
 )
-STATUSES = ('Red','Amber','Review','No warning','Reference only','Cannot check')
+LEGEND = (
+    ('Red', 'The plan crosses the more extreme peer threshold. Ask what evidence supports it.'),
+    ('Amber', 'The plan crosses the first peer threshold. Give this assumption a closer look.'),
+    ('No warning', 'The plan did not trigger the applicable rule. This does not establish that it is realistic.'),
+    ('Reference only', 'The peer figures provide context. The group’s scope, accounting basis or period limits comparability.'),
+    ('Review', 'Check the company’s history or the consistency of the plan. There is no formal peer warning.'),
+    ('Cannot check', 'The tool lacks a reliable input or comparison. Data gaps lists items excluded from scoring.'),
+)
 
 
 def seller_findings(review, deal, before, after):
@@ -129,75 +136,102 @@ def seller_findings(review, deal, before, after):
     return result
 
 
-def show_seller_analysis(review, deal, before, after, key_prefix):
-    rows = seller_findings(review,deal,before,after)
-    st.subheader('Investment review overview')
-    counts = Counter(summary['Tool finding'] for _,summary,*_ in rows)
-    cards = ''.join(f'<div><strong>{counts[status]}</strong><br>{status}</div>' for status in STATUSES)
-    st.html(f'''
-        <style>
-            .seller-status-counts {{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;}}
-            .seller-status-counts div {{padding:8px 10px;border:1px solid rgba(126,135,143,.35);border-radius:6px;}}
-            .seller-status-counts strong {{font-size:1.35rem;font-variant-numeric:tabular-nums;}}
-        </style>
-        <div class="seller-status-counts" aria-label="Tool finding counts">{cards}</div>
-    ''')
-    st.subheader('Main financial assessment')
-    actual_from,actual_to = review['historical_years']
-    plan_to = review['forecast_years'][-1]
-    st.caption(f'Original seller workbook · history {actual_from}–{actual_to} · forecast through {plan_to}. '
-               'Company history uses the latest actual unless a multi-year measure is stated.')
-    st.dataframe([summary for _,summary,*_ in rows],hide_index=True,width='stretch',
-                 column_config={'Check':st.column_config.TextColumn(pinned=True)})
-    result_legend()
-    st.subheader('Detailed check analysis')
-    normalised = None
-    for key,summary,metrics,cohorts,check,available in rows:
-        with st.expander(summary['Check']):
-            st.write(FORMULAS[key])
-            if metrics:
-                st.dataframe(metrics,hide_index=True,width='stretch')
-            if cohorts:
-                columns = ['Metric','NACE or related group','Industry','Starting revenue band','Accounting basis',
-                           'Historical period','Price basis','Companies','P10','P25','P50','P75','P90',
-                           'Numerical signal','Comparison','Comparison reason','Fallback level','Source']
-                st.dataframe(pd.DataFrame(cohorts)[columns],hide_index=True,width='stretch')
-                if not any(row['Comparison']=='Formal' and row['Numerical signal'] for row in cohorts):
-                    st.caption('Cannot check a formal Orbis benchmark for the requested cohort. Indicative cohorts provide context.')
-            elif key in METRICS:
-                reasons = dict.fromkeys(row['Reason'] for row in review['peers'] if row['Key'] in METRICS[key])
-                if reasons:
-                    st.caption(' '.join(reasons))
-            show_metric_peers(review,key,label='View peers' if available.get('Scored',True)
-                              else 'View peers · '+summary['Check'].split(' · ',1)[1])
-            cols = HISTORICAL_COLUMNS.get(key)
-            if cols:
-                annual = pd.DataFrame(review['kpis']).reindex(columns=['Year','Period',*cols]).dropna(axis=1,how='all')
-                if key=='cash_flow':
-                    final = review['kpis'][-1]
-                    st.dataframe([{'Year 5 cash-flow reconciliation':label,'€k':final.get(field)}
-                                  for label,field in CASH_FIELDS], hide_index=True,width='stretch')
-                    supplemental_cash_flow(review,available)
-                st.dataframe(annual,hide_index=True,width='stretch')
-            if key=='adjusted_ebitda':
-                st.write(f"Reported {display(deal['seller']['reported'],'€k')} · seller adjusted "
-                         f"{display(deal['seller']['total'],'€k')} · buyer bridge {display(deal['buyer']['calculated'],'€k')}.")
-                st.caption(deal['adjustments_gap'])
-                normalised = adjusted_details(deal,key_prefix)
-            if key=='asking_price':
-                st.write(f"Asking EV {display(deal['ev'],'€k')} · workbook normalised EBITDA "
-                         f"{display(deal['buyer']['calculated'],'€k')} · indicative multiple {display(deal['price']['multiple'],'×')}.")
-                if deal['price']['gap']:
-                    st.caption(deal['price']['gap'])
-                price_details(deal,normalised)
-            if key=='downside':
-                st.caption('Open the editable downside case below to test assumptions and see the return calculation.')
-            if available.get('Gap'):
-                st.caption(available['Gap'])
-            if check.get('Explanation'):
-                st.caption(check['Explanation'])
-            if key=='staff':
-                st.caption('Staff, material and other operating costs are shown separately in the ratio table.')
-            question = check.get('Question for the seller') or DEAL_QUESTIONS.get(key)
-            if question:
-                st.write(f'**Ask the seller** · {question}')
+def badge(status):
+    palettes = {'Red':('#fce7e7','#8c2525'),'Amber':('#fff0d6','#81530a'),
+                'Cannot check':('#eef0f3','#455364'),'Reference only':('#e4f0ff','#1e5298'),
+                'No warning':('#f1f5f4','#334b48'),'Review':('#f1f5f4','#334b48')}
+    bg,fg = palettes.get(status,palettes['Review'])
+    st.markdown(f'<span style="display:inline-block;padding:2px 8px;border-radius:5px;background:{bg};color:{fg}">'
+                f'{escape(status)}</span>',unsafe_allow_html=True)
+
+
+def result_legend():
+    with st.expander('What do the tool results mean?'):
+        for status, explanation in LEGEND:
+            badge(status)
+            st.write(explanation)
+
+
+def supplemental_cash_flow(review, availability):
+    final = review['kpis'][-1]
+    definitions = {
+        'Seller simple FCF':'Uses seller taxes and the change in trade working capital.',
+        'Recalculated simple FCF':'Uses the seller’s formula with EBITDA, CAPEX, trade working-capital movement and cash taxes.',
+        'Seller FCFF':'Seller’s reported FCFF for the same forecast year.',
+        'FCFF':'Recalculated from after-tax EBIT, D&A, CAPEX and the change in operating working capital.',
+        'FCFF using trade NWC proxy':'Uses after-tax EBIT and the change in trade NWC in place of full operating NWC. Uses forecast depreciation where full D&A is unavailable.',
+    }
+    figures = [{'Cash flow':name, 'Year 5 (€k)':final[name], 'Basis':basis}
+               for name,basis in definitions.items() if final.get(name) is not None]
+    if not figures:
+        return False
+    with st.expander('Year 5 cash-flow figures',expanded=not availability['Scored']):
+        st.dataframe(figures,hide_index=True,width='stretch',
+                     column_config={'Year 5 (€k)':st.column_config.NumberColumn(format='%.2f')})
+        reported, rebuilt = final.get('Seller simple FCF'),final.get('Recalculated simple FCF')
+        if reported is not None and rebuilt is not None:
+            st.caption('Recalculated simple FCF less seller simple FCF · '+display(rebuilt-reported,'€k'))
+        if not availability['Scored']:
+            st.caption(availability['Gap'])
+    return True
+
+
+def show_check_summary(key, finding):
+    summary,_,cohorts,check,available = finding
+    badge(summary['Tool finding'])
+    if summary['Company history'] not in ('—','Unavailable'):
+        st.caption('Company history · '+summary['Company history'])
+    if summary['Orbis peer comparison']!='No qualifying comparison':
+        st.caption(summary['Orbis peer comparison'])
+    if summary['Tool finding']=='Reference only':
+        reason = next((row['Comparison reason'] for row in cohorts if row['Numerical signal']
+                       and row['Comparison']=='Indicative'),None)
+        if reason:
+            st.caption(reason.removeprefix('Reference only. '))
+    if summary['Tool finding']=='Cannot check' and (gap:=available.get('Gap')):
+        st.caption(gap)
+    elif key in ('nwc','margin') and check.get('Explanation'):
+        st.caption(check['Explanation'])
+    elif key=='cash_flow':
+        st.caption('The reconciliation below compares the seller’s cash flow with the independent calculation.')
+    elif key=='asking_price' and check.get('Explanation'):
+        st.caption(check['Explanation'])
+    else:
+        st.caption(FORMULAS[key])
+    question = check.get('Question for the seller') or DEAL_QUESTIONS.get(key)
+    if question:
+        st.markdown(f'**Ask the seller** · {question}')
+
+
+def show_check_evidence(review, deal, key, finding, key_prefix, normalised):
+    summary,metrics,cohorts,_,available = finding
+    show_metric_peers(review,key,label='View peers' if available.get('Scored',True)
+                      else 'View peers · '+summary['Check'].split(' · ',1)[1])
+    if key=='downside':
+        return normalised
+    with st.expander('Calculations and supporting evidence'):
+        st.caption(FORMULAS[key])
+        if metrics:
+            st.dataframe(metrics,hide_index=True,width='stretch')
+        if cohorts:
+            columns = ['Metric','NACE or related group','Industry','Starting revenue band','Accounting basis',
+                       'Historical period','Price basis','Companies','P10','P25','P50','P75','P90',
+                       'Numerical signal','Comparison','Comparison reason','Fallback level','Source']
+            st.dataframe(pd.DataFrame(cohorts)[columns],hide_index=True,width='stretch')
+        cols = HISTORICAL_COLUMNS.get(key)
+        if cols:
+            annual = pd.DataFrame(review['kpis']).reindex(columns=['Year','Period',*cols]).dropna(axis=1,how='all')
+            if key=='cash_flow':
+                final = review['kpis'][-1]
+                st.dataframe([{'Year 5 cash-flow reconciliation':label,'€k':final.get(field)}
+                              for label,field in CASH_FIELDS], hide_index=True,width='stretch')
+                supplemental_cash_flow(review,available)
+            st.dataframe(annual,hide_index=True,width='stretch')
+        if key=='adjusted_ebitda':
+            st.caption(deal['adjustments_gap'])
+            normalised = adjusted_details(deal,key_prefix)
+        if key=='asking_price':
+            st.write(f"Asking EV {display(deal['ev'],'€k')} · workbook normalised EBITDA "
+                     f"{display(deal['buyer']['calculated'],'€k')} · indicative multiple {display(deal['price']['multiple'],'×')}.")
+            price_details(deal,normalised)
+    return normalised

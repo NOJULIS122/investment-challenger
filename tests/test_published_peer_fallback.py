@@ -20,21 +20,42 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     workbook = (ROOT / 'examples/synthetic-investor-package.xlsx').read_bytes()
     token = 'a' * 32
     digest = sha256(workbook).hexdigest()
-    EvaluationStore(database).submit(token, digest, 1, {'growth': 2})
+    store = EvaluationStore(database)
+    before_ratings = {'growth': 2, 'margin': 3}
+    before_ranges = {'growth': [8, 10], 'margin': [17, 20]}
+    store.submit(token, digest, 1, before_ratings, ranges=before_ranges)
 
     app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=45)
     app.query_params.update({'mode': 'evaluation', 'expert': token})
     app.run().file_uploader[0].set_value(('synthetic.xlsx', workbook, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).run()
     assert not app.exception
-    sections = [item.value for item in app.subheader]
-    assert sections.index('Main financial assessment') < sections.index('Investor assessment')
-    overview = next(item.value for item in app.dataframe if 'Orbis peer comparison' in item.value)
-    assert len(overview) == 10
-    assert overview.iloc[0]['Tool finding'] == 'Reference only'
-    assert overview.iloc[3]['Tool finding'] == 'Cannot check'
-    growth = next(panel for panel in app.expander if panel.label == 'View peers (62)')
+    assert [item.value for item in app.subheader].count('Investor assessment') == 1
+    assert len(app.get('plotly_chart')) == 1
+    rows = {block.proto.id.rsplit('-row-',1)[-1]:block for block in app.get('flex_container')
+            if '-row-' in block.proto.id}
+    assert len(rows) == 10
+    growth_row = rows['growth']
+    assert any('Reference only' in el.value for el in growth_row.markdown)
+    assert any('Ask the seller' in el.value for el in growth_row.markdown)
+    assert any('Cannot check' in el.value for el in rows['productivity'].markdown)
+    assert growth_row.radio[0].value == 'Keep first answer'
+    growth = next(panel for panel in growth_row.expander if panel.label == 'View peers (62)')
     named = [element.value for element in growth.dataframe if 'Company name' in element.value]
     assert {len(table) for table in named} >= {62, 59}
     assert all({'Closest to', 'Benchmark observation', 'Revenue (€k) 2024'} <= set(table) for table in named)
     assert all(table['Closest to'].str.len().gt(0).all() for table in named)
     assert all(table['Revenue (€k) 2024'].notna().all() for table in named)
+
+
+    rows['margin'].radio[0].set_value('Revise answer').run()
+    next(item for item in app.number_input if item.key.endswith('-margin-minimum')).set_value(19.)
+    next(item for item in app.number_input if item.key.endswith('-margin-maximum')).set_value(21.)
+    for question in app.selectbox[-4:]:
+        question.set_value(4)
+    next(button for button in app.button if button.label == 'Save final assessment').click().run()
+    assert not app.exception
+    assert store.load(token,digest,1)['ranges'] == before_ranges
+    after = store.load(token,digest,2)
+    assert after['ranges'] == {'growth':[8,10],'margin':[19,21]}
+    assert after['ratings'] == before_ratings
+    assert after['feedback'] == [4]*4
