@@ -22,7 +22,7 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     digest = sha256(workbook).hexdigest()
     store = EvaluationStore(database)
     before_ratings = {'growth': 2, 'margin': 3}
-    before_ranges = {'growth': [8, 10], 'margin': [17, 20]}
+    before_ranges = {'growth': [1, 2], 'margin': [17, 20]}
     store.submit(token, digest, 1, before_ratings, ranges=before_ranges)
 
     app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=45)
@@ -39,6 +39,7 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     assert any('Ask the seller' in el.value for el in growth_row.markdown)
     assert any('Cannot check' in el.value for el in rows['productivity'].markdown)
     assert growth_row.radio[0].value == 'Keep first answer'
+    assert any('Investor input' in el.value and 'below the seller' in el.value for el in growth_row.warning)
     growth = next(panel for panel in growth_row.expander if panel.label == 'View peers (62)')
     named = [element.value for element in growth.dataframe if 'Company name' in element.value]
     assert {len(table) for table in named} >= {62, 59}
@@ -48,14 +49,18 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
 
 
     rows['margin'].radio[0].set_value('Revise answer').run()
-    next(item for item in app.number_input if item.key.endswith('-margin-minimum')).set_value(19.)
-    next(item for item in app.number_input if item.key.endswith('-margin-maximum')).set_value(21.)
+    next(item for item in app.number_input if item.key.endswith('-margin-minimum')).set_value(35.)
+    next(item for item in app.number_input if item.key.endswith('-margin-maximum')).set_value(42.)
+    app.run()
+    assert any('Investor input' in el.value and 'above the seller' in el.value for el in app.warning)
+    assert not app.text_input
     for question in app.selectbox[-4:]:
         question.set_value(4)
     next(button for button in app.button if button.label == 'Save final assessment').click().run()
     assert not app.exception
     assert store.load(token,digest,1)['ranges'] == before_ranges
     after = store.load(token,digest,2)
-    assert after['ranges'] == {'growth':[8,10],'margin':[19,21]}
+    assert after['ranges'] == {'growth':[1,2],'margin':[35,42]}
     assert after['ratings'] == before_ratings
     assert after['feedback'] == [4]*4
+    assert 'range_notes' not in after and 'revision_notes' not in after

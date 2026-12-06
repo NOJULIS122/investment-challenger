@@ -194,6 +194,8 @@ def show_check_summary(key, finding):
         st.caption(check['Explanation'])
     elif key=='cash_flow':
         st.caption('The reconciliation below compares the seller’s cash flow with the independent calculation.')
+    elif key=='downside' and summary['Tool finding']=='Cannot check':
+        st.caption('The workbook lacks a complete seller downside case. Use the investor inputs to calculate scenario returns.')
     elif key=='asking_price' and check.get('Explanation'):
         st.caption(check['Explanation'])
     else:

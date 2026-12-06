@@ -74,73 +74,37 @@ def price_details(deal,normalised):
 
 
 def scenario_inputs(case,key,initial=None):
-    st.caption('Five-year hold. Enter euros in millions (9 = €9,000,000) and percentages as whole numbers (4 = 4%).')
+    st.caption('Five-year hold · 9 in a €m field means €9,000,000.')
     defaults = initial['inputs'] if initial is not None else five_year_defaults(case)
     inputs = {}
-    for index,(column,label) in enumerate(zip(st.columns(4),FIVE_YEAR_INPUTS)):
-        with column:
-            widget = f'{key}-five-year-input-{index}'
-            default = None if widget in st.session_state else defaults[label]
-            inputs[label] = st.number_input(label,value=default,format='%.3f',help=SCENARIO_HELP[label],key=widget)
+
+    def fields(labels, suffix):
+        for index,label in enumerate(labels):
+            if index%2==0:
+                columns = st.columns(2,gap='small')
+            with columns[index%2]:
+                widget = f'{key}-{suffix}-{index}'
+                default = None if suffix=='five-year-input' and widget in st.session_state else defaults.get(label)
+                inputs[label] = st.number_input(label,value=float(default) if default is not None else None,
+                                                format='%.3f',help=SCENARIO_HELP[label],key=widget)
+
+    fields(FIVE_YEAR_INPUTS,'five-year-input')
     with st.expander('Exit adjustments and return target'):
-        st.caption('Blank exit debt, exit cash and interim distributions assume €0. '
-                   'Enter a return target to compare against the scenario IRR.')
-        for index,(column,label) in enumerate(zip(st.columns(4),OPTIONAL_SCENARIO_INPUTS)):
-            with column:
-                inputs[label] = st.number_input(label,value=defaults[label],format='%.3f',help=SCENARIO_HELP[label],
-                                                key=f'{key}-five-year-optional-{index}')
+        st.caption('Blank exit debt, exit cash and interim distributions assume €0.')
+        fields(OPTIONAL_SCENARIO_INPUTS,'five-year-optional')
     return {'inputs':inputs,'results':five_year_downside(case,inputs)}
 
 
-def scenario_results(snapshot,*,case=None):
+def scenario_headline(snapshot):
     if snapshot is None:
         return
     result = snapshot['results']
     if result['moic'] is not None:
-        starting_revenue = result['workbook_context']['Latest revenue']/1000
-        st.caption(f'Starting revenue from latest actuals · {amount(starting_revenue," €m")}')
-        context = result['workbook_context']
-        asking = context.get('Asking EV')
-        entry_equity = result['assumptions']['Invested equity (EUR thousand)']
-        st.caption('Sponsor equity is a scenario input. Acquisition debt, fees and other entry funding are not inferred.')
-        if asking is not None and asking>entry_equity:
-            st.caption(f'Asking EV {amount(asking/1000," €m")} less sponsor equity {amount(entry_equity/1000," €m")} '
-                       f'leaves {amount((asking-entry_equity)/1000," €m")} to explain before closing adjustments and fees.')
-        forecast = (('Year 5 revenue',result['exit_revenue']/1000,' €m'),
-                    ('Year 5 EBITDA',result['exit_ebitda']/1000,' €m'),
-                    ('Exit enterprise value',result['exit_ev']/1000,' €m'),
-                    ('Downside MOIC',result['moic'],'×'),
-                    ('Downside IRR',None if result['irr'] is None else 100*result['irr'],'%'))
-        for column,(label,value,unit) in zip(st.columns(len(forecast)),forecast):
-            column.metric(label, amount(value,unit))
-        st.caption('Year 5 revenue compounds starting revenue for five years. Year 5 EBITDA applies the '
-                   'margin to that revenue. Exit enterprise value multiplies EBITDA by the exit multiple.')
-        st.caption('Exit equity proceeds equal exit enterprise value plus cash less debt, floored at zero. '
-                   'MOIC divides total proceeds by initial equity. IRR uses the annual equity cash flows below.')
-        assumptions = result['assumptions']
-        breakdown = (('Initial equity investment',assumptions['Invested equity (EUR thousand)']),
-                     ('Exit enterprise value',result['exit_ev']),
-                     ('Exit debt',assumptions['Exit debt (EUR thousand)']),
-                     ('Exit cash',assumptions['Exit cash (EUR thousand)']),
-                     ('Exit equity proceeds',result['exit_equity']),
-                     ('Total equity proceeds, including distributions',result['total_proceeds']))
-        with st.expander('Return breakdown and annual cash flows'):
-            st.dataframe([{'Return breakdown':label,'Amount (€m)':value/1000} for label,value in breakdown],
-                         hide_index=True,width='stretch')
-            distributions = assumptions['Annual interim distributions (EUR thousand)']
-            cash_flows = []
-            for year,value in enumerate(result['annual_cash_flows']):
-                if year==0:
-                    description = 'Initial equity outflow'
-                elif year==len(result['annual_cash_flows'])-1:
-                    description = 'Exit equity proceeds plus year-end distribution' if distributions else 'Exit equity proceeds'
-                else:
-                    description = 'Year-end distribution' if distributions else 'No distribution assumed'
-                cash_flows.append({'Year':year,'Investor cash flow (€m)':value/1000,'Description':description})
-            st.dataframe(cash_flows,hide_index=True,width='stretch')
-        if case is not None:
-            with st.expander('Return sensitivity to growth and margin'):
-                scenario_sensitivity(case,snapshot['inputs'])
+        irr = None if result['irr'] is None else 100*result['irr']
+        st.caption('Investor scenario')
+        st.markdown(f"**MOIC {amount(result['moic'],'×')} · IRR {amount(irr,'%')}**")
+        st.caption(f"Year 5 revenue {amount(result['exit_revenue']/1000,' €m')} · EBITDA "
+                   f"{amount(result['exit_ebitda']/1000,' €m')} · exit EV {amount(result['exit_ev']/1000,' €m')}")
     if result['gap']:
         if result['gap'].startswith('Invalid scenario inputs'):
             st.error(result['gap'])
@@ -152,7 +116,48 @@ def scenario_results(snapshot,*,case=None):
         if result['gap_pp'] < 0:
             st.warning(message)
         else:
-            st.write(message)
+            st.caption(message)
+
+
+def scenario_details(case,snapshot):
+    if snapshot is None or snapshot['results']['moic'] is None:
+        return
+    result = snapshot['results']
+    assumptions = result['assumptions']
+    context = result['workbook_context']
+    asking = context.get('Asking EV')
+    entry_equity = assumptions['Invested equity (EUR thousand)']
+    breakdown = (('Latest actual revenue',context['Latest revenue']),
+                 ('Initial equity investment',entry_equity),
+                 ('Exit enterprise value',result['exit_ev']),
+                 ('Exit debt',assumptions['Exit debt (EUR thousand)']),
+                 ('Exit cash',assumptions['Exit cash (EUR thousand)']),
+                 ('Exit equity proceeds',result['exit_equity']),
+                 ('Total equity proceeds, including distributions',result['total_proceeds']))
+    with st.expander('Return breakdown and annual cash flows'):
+        st.caption('Sponsor equity is a scenario input. Acquisition debt, fees and other entry funding are not inferred.')
+        if asking is not None and asking>entry_equity:
+            st.caption(f'Asking EV {amount(asking/1000," €m")} less sponsor equity {amount(entry_equity/1000," €m")} '
+                       f'leaves {amount((asking-entry_equity)/1000," €m")} to explain before closing adjustments and fees.')
+        st.caption('Year 5 revenue compounds starting revenue for five years. Year 5 EBITDA applies the margin to that '
+                   'revenue. Exit enterprise value multiplies EBITDA by the exit multiple.')
+        st.caption('Exit equity proceeds equal exit enterprise value plus cash less debt, floored at zero. '
+                   'MOIC divides total proceeds by initial equity. IRR uses the annual equity cash flows.')
+        st.dataframe([{'Return breakdown':label,'Amount (€m)':value/1000} for label,value in breakdown],
+                     hide_index=True,width='stretch')
+        distributions = assumptions['Annual interim distributions (EUR thousand)']
+        cash_flows = []
+        for year,value in enumerate(result['annual_cash_flows']):
+            if year==0:
+                description = 'Initial equity outflow'
+            elif year==len(result['annual_cash_flows'])-1:
+                description = 'Exit equity proceeds plus year-end distribution' if distributions else 'Exit equity proceeds'
+            else:
+                description = 'Year-end distribution' if distributions else 'No distribution assumed'
+            cash_flows.append({'Year':year,'Investor cash flow (€m)':value/1000,'Description':description})
+        st.dataframe(cash_flows,hide_index=True,width='stretch')
+    with st.expander('Return sensitivity to growth and margin'):
+        scenario_sensitivity(case,snapshot['inputs'])
 
 
 def scenario_sensitivity(case, inputs):
