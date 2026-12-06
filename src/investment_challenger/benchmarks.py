@@ -47,19 +47,36 @@ def classify(value, benchmark: AggregateBenchmark | None, thresholds=Thresholds(
     return WarningLevel.NONE
 
 
+def _comparison_limits(peer, threshold_values, tail):
+    thresholds = Thresholds(**threshold_values)
+    cuts = ((thresholds.high_amber,thresholds.high_red) if tail=='high'
+            else (thresholds.low_amber,thresholds.low_red))
+    distribution = peer.get('Distribution') or {}
+    return [(cut,peer.get(f'P{cut}') if peer.get(f'P{cut}') is not None
+             else distribution.get(f'P{cut}')) for cut in cuts]
+
+
+def benchmark_severity(value, peer, threshold_values, tail):
+    """Classify a numerical position independently of cohort comparability."""
+    limits = _comparison_limits(peer,threshold_values,tail)
+    if value is None or any(limit is None for _,limit in limits):
+        return 'Cannot check'
+    for label,(_,limit) in zip(('Red','Amber'),reversed(limits)):
+        crossed = value>limit if tail=='high' else value<limit
+        if crossed:
+            return label
+    return 'No warning'
+
+
 def numerical_signal(value, peer, threshold_values, tail, unit):
     """Describe the seller's numerical position independently of comparability."""
     if value is None:
         return ''
-    thresholds = Thresholds(**threshold_values)
     high = tail=='high'
-    amber,red = (thresholds.high_amber,thresholds.high_red) if high else (thresholds.low_amber,thresholds.low_red)
-    distribution = peer.get('Distribution') or {}
+    limits = _comparison_limits(peer,threshold_values,tail)
+    amber = limits[0][0]
     suffix = unit if unit in ('%','×') else f' {unit}'
-    for cut in (red,amber):
-        limit = peer.get(f'P{cut}')
-        if limit is None:
-            limit = distribution.get(f'P{cut}')
+    for cut,limit in reversed(limits):
         if limit is None:
             continue
         crosses = value>limit if high else value<limit

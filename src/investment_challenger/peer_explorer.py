@@ -5,7 +5,7 @@ import re
 
 import streamlit as st
 
-from .benchmarks import numerical_signal
+from .benchmarks import benchmark_severity, numerical_signal
 from .config import MIN_PEERS
 from .hosted_orbis import HOSTED_MASTER, runs_on_localhost
 from .orbis_members import OrbisMembers
@@ -36,6 +36,21 @@ def selected_cohorts(review, metric=None):
             yield peer
 
 
+def percentile_position(value, cuts):
+    if value is None:
+        return ''
+    previous = None
+    for name in ('P10','P25','P50','P75','P90'):
+        if (cutoff:=cuts.get(name)) is None:
+            continue
+        if value==cutoff:
+            return f'At {name}'
+        if value<cutoff:
+            return f'{previous}–{name}' if previous else f'Below {name}'
+        previous = name
+    return f'Above {previous}' if previous else ''
+
+
 def explorer_rows(review, metric=None):
     rows = []
     seller = {row['Assumption']:row.get('Seller plan') for row in review.get('metrics',[])}
@@ -46,15 +61,21 @@ def explorer_rows(review, metric=None):
         }
         cuts.update(peer.get('Distribution') or {})
         _,unit,tail = PEER_MEASURES[peer['Key']]
+        value = seller.get(peer['Assumption'])
+        thresholds = review.get('thresholds',{})
+        severity = benchmark_severity(value,peer,thresholds,tail)
+        basis = 'Formal' if peer.get('Accounting comparability')=='Formal' else 'Indicative'
         rows.append({
-            'Metric':peer['Assumption'],'NACE or related group':peer.get('Group'),
+            'Metric key':peer['Key'],'Metric':peer['Assumption'],'NACE or related group':peer.get('Group'),
             'Industry':peer.get('Industry description'),
             'Starting revenue band':peer.get('Selected revenue bands') or peer.get('Size'),
             'Historical period':peer.get('Benchmark period') or peer.get('Period'),
             'Accounting basis':peer.get('Comparison basis'),
             'Price basis':'Real' if peer['Key']=='real_growth' else 'Nominal',
-            'Comparison':peer.get('Accounting comparability'), 'Tool status':peer.get('Status'),
-            'Numerical signal':numerical_signal(seller.get(peer['Assumption']),peer,review.get('thresholds',{}),tail,unit),
+            'Comparison':basis,'Severity':severity,
+            'Warning':f'{basis} {severity}' if severity in ('Red','Amber') else severity,
+            'Numerical signal':numerical_signal(value,peer,thresholds,tail,unit),
+            'Percentile position':percentile_position(value,cuts),
             'Comparison reason':peer.get('Reason'),
             'Fallback level':peer.get('Fallback level'),
             'Level':peer.get('Level'),
@@ -136,7 +157,8 @@ def show_peer_distribution(candidates, peers):
             if candidate['Comparison']=='Indicative':
                 st.caption(peer['Reason'])
             if candidate['Numerical signal']:
-                st.caption('Numerical signal · '+candidate['Numerical signal'])
+                st.write(f"**{candidate['Warning']}** · {candidate['Numerical signal']}")
+            st.caption('Comparability · '+candidate['Comparison'])
             cuts = [f'{p} {candidate[p]:.2f}' for p in ('P10','P25','P50','P75','P90') if candidate[p] is not None]
             st.caption(' · '.join(cuts))
             try:

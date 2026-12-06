@@ -76,6 +76,31 @@ def reviewed_ebitda(bridge, decisions):
     return bridge['reported']+sum(amount for i,amount in items if decisions[i]==REVIEW_DECISIONS[1])
 
 
+def adjustment_totals(bridge, decisions):
+    """Show signed accepted, rejected and pending lines, with counts."""
+    items = [(index,item['Amount (€k)']) for index,item in enumerate(bridge['items'])
+             if item['Amount (€k)'] not in (0,None)]
+    totals = []
+    for label,decision in zip(('Accepted','Rejected','Pending'),(REVIEW_DECISIONS[1],REVIEW_DECISIONS[2],None)):
+        amounts = [amount for index,amount in items if decisions.get(index)==decision]
+        totals.append({'Decision':label,'Lines':len(amounts),'Amount (€k)':sum(amounts)})
+    return totals
+
+
+def valuation_bases(deal, reviewed=None):
+    """Calculate all like-for-like latest-year EV multiples from the same asking EV."""
+    seller,buyer = deal['seller'],deal['buyer']
+    rows = (('Reported EBITDA',deal.get('reported',seller['reported'])),
+            ('Seller-adjusted EBITDA',seller['calculated'] if seller['reconciles'] else None),
+            ('Buyer-normalised EBITDA · evidence-reviewed' if reviewed is not None else
+             'Buyer-normalised EBITDA · workbook indicative',
+             reviewed if reviewed is not None else buyer['calculated'] if buyer['reconciles'] else None))
+    ev = deal['ev']
+    return [{'Denominator':label,'EBITDA (€k)':amount,'Asking EV (€k)':ev,
+             'EV / EBITDA (×)':calculations.ev_normalised_ebitda(ev,amount).value if ev is not None and ev>0 else None}
+            for label,amount in rows]
+
+
 def valuation_references(case):
     """Accept documented, explicitly confirmed like-for-like workbook comparables."""
     rows = case.source.rows.get(REFERENCES,[])
@@ -131,7 +156,7 @@ def deal_results(case, scenario_overrides=None):
     price = asking_price(ev,baseline,[],reference_gap or 'Confirm the buyer bridge evidence before using the comparables.')
     scenario = downside(case,scenario_overrides)
     adjustments_gap = ' '.join(filter(None,(seller['gap'],buyer['gap']))) or 'Evidence decisions are required for nonzero adjustments.'
-    return {'seller':seller,'buyer':buyer,'ev':ev,'references':references,'reference_gap':reference_gap,
+    return {'seller':seller,'buyer':buyer,'reported':clean(case.actuals.iloc[-1]['EBITDA']),'ev':ev,'references':references,'reference_gap':reference_gap,
             'price':price,'scenario':scenario,'adjustments_gap':adjustments_gap}
 
 

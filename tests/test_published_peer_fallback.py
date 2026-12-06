@@ -35,7 +35,8 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
             if '-row-' in block.proto.id}
     assert len(rows) == 10
     growth_row = rows['growth']
-    assert any('Reference only' in el.value for el in growth_row.markdown)
+    assert any('Indicative Amber' in el.value for el in growth_row.markdown)
+    assert any('Comparability · Indicative' in el.value for el in growth_row.caption)
     assert any('Ask the seller' in el.value for el in growth_row.markdown)
     assert any('Cannot check' in el.value for el in rows['productivity'].markdown)
     assert growth_row.radio[0].value == 'Keep first answer'

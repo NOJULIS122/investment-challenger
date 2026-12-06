@@ -96,16 +96,45 @@ def five_year_defaults(case):
     return defaults
 
 
-def five_year_downside(case, inputs):
+ENTRY_VALUE = 'Entry enterprise value (€m)'
+ENTRY_FEES = 'Transaction costs (€m)'
+ENTRY_DEBT = 'Acquisition debt financing (€m)'
+SPONSOR_EQUITY = 'Initial equity investment (€m)'
+
+
+def acquisition_bridge(financing):
+    """Fund entry EV and closing fees with acquisition debt and sponsor equity."""
+    ev,fees = (financing.get(field) for field in (ENTRY_VALUE,ENTRY_FEES))
+    equity_mode = financing.get('mode')=='equity'
+    source = SPONSOR_EQUITY if equity_mode else ENTRY_DEBT
+    amount = financing.get(source)
+    bridge = {'entry_ev':ev,'fees':fees,'total_uses':None,'acquisition_debt':None,
+              'sponsor_equity':None,'gap':None}
+    missing = [field for field,value in ((ENTRY_VALUE,ev),(ENTRY_FEES,fees),(source,amount)) if value is None]
+    if missing:
+        return {**bridge,'gap':'Missing scenario inputs · '+', '.join(missing)+'.'}
+    if not all(isfinite(value) for value in (ev,fees,amount)) or ev<=0 or fees<0 or amount<0:
+        return {**bridge,'gap':'Invalid scenario inputs · Entry EV must be positive and transaction costs and funding must be nonnegative.'}
+    uses = ev+fees
+    equity,debt = (amount,uses-amount) if equity_mode else (uses-amount,amount)
+    if not isfinite(uses) or equity<=0 or debt < -1e-9:
+        return {**bridge,'gap':'Invalid scenario inputs · Funding must cover entry EV plus fees with positive sponsor equity and nonnegative acquisition debt.'}
+    return {**bridge,'total_uses':uses,'acquisition_debt':max(0,debt),'sponsor_equity':equity}
+
+
+def five_year_downside(case, inputs, *, financing=None):
     """Convert editable euro millions to the existing model's euro thousands."""
     fields = {**FIVE_YEAR_INPUTS,**OPTIONAL_SCENARIO_INPUTS}
     overrides = {'Holding period (years)':5}
+    bridge = acquisition_bridge(financing) if financing is not None else None
     for label,field in fields.items():
-        value = inputs.get(label)
-        if label in OPTIONAL_SCENARIO_INPUTS and label.endswith('(€m)') and value is None:
-            value = 0
+        value = bridge['sponsor_equity'] if bridge is not None and label==SPONSOR_EQUITY else inputs.get(label)
         overrides[field] = value*1000 if value is not None and label.endswith('(€m)') else value
     result = downside(case,overrides,replace_inputs=True)
+    if bridge is not None:
+        result['acquisition_bridge'] = bridge
+        if bridge['gap']:
+            result['gap'] = bridge['gap']
     if result['gap']:
         for label,field in fields.items():
             if label!=field:

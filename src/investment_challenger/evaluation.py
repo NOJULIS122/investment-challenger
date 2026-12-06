@@ -11,9 +11,34 @@ class EvaluationStore:
         self.path = str(path)
         with sqlite3.connect(self.path) as db:
             db.execute("CREATE TABLE IF NOT EXISTS submissions (expert TEXT, case_id TEXT, stage INTEGER, payload TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(expert, case_id, stage))")
+            db.execute("CREATE TABLE IF NOT EXISTS after_range_drafts (expert TEXT, case_id TEXT, "
+                       "payload TEXT NOT NULL, PRIMARY KEY(expert,case_id))")
+
+    def save_after_ranges(self, expert, case_id, ranges):
+        """Save Stage 2 operating ranges for scenario prefill without submitting the assessment."""
+        with sqlite3.connect(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = dict(db.execute("SELECT stage,payload FROM submissions WHERE expert=? AND case_id=?",
+                                   (expert,case_id)))
+            if set(rows)!={1}:
+                raise ValueError('AFTER ranges can only be saved between the two assessment stages.')
+            rated = json.loads(rows[1])['ratings']
+            if not ranges or not ranges.keys() <= rated.keys() & {'growth','margin'}:
+                raise ValueError('Save at least one valid AFTER growth or margin range.')
+            for lo,hi in ranges.values():
+                if validate_numbers(lower=lo,upper=hi) or lo>hi:
+                    raise ValueError('AFTER ranges must be finite and ordered.')
+            db.execute("INSERT INTO after_range_drafts VALUES(?,?,?) ON CONFLICT(expert,case_id) "
+                       "DO UPDATE SET payload=excluded.payload",(expert,case_id,json.dumps(ranges,allow_nan=False)))
+
+    def load_after_ranges(self, expert, case_id):
+        with sqlite3.connect(self.path) as db:
+            row = db.execute("SELECT payload FROM after_range_drafts WHERE expert=? AND case_id=?",
+                             (expert,case_id)).fetchone()
+        return json.loads(row[0]) if row else {}
 
     def submit(self, expert: str, case_id: str, stage: int, ratings: dict, feedback=None, *,
-               ranges=None, review=None, thresholds=None, downside=None, revision_notes=None, range_notes=None):
+               ranges=None, review=None, thresholds=None, downside=None, revision_notes=None, range_notes=None, ebitda_review=None):
         """Stage 1 is immutable; Stage 2 must cover the same assumptions."""
         if not expert.strip() or not case_id.strip() or type(stage) is not int or stage not in (1,2) or not isinstance(ratings,dict):
             raise ValueError("Expert, case, stage and a ratings mapping are required.")
@@ -35,6 +60,8 @@ class EvaluationStore:
                       thresholds=thresholds if thresholds is not None else asdict(EVALUATION_THRESHOLDS))
         if downside is not None:
             record['downside'] = downside
+        if stage==2 and ebitda_review:
+            record['ebitda_review'] = ebitda_review
         if revision_notes:
             if stage!=2 or not revision_notes.keys()<=ratings.keys():
                 raise ValueError('Revision reasons belong to rated Stage 2 assumptions.')
@@ -51,6 +78,8 @@ class EvaluationStore:
                     raise ValueError("Locked Stage 1 with matching assumptions required.")
             try:
                 db.execute("INSERT INTO submissions(expert,case_id,stage,payload) VALUES(?,?,?,?)", (expert,case_id,stage,payload))
+                if stage==2:
+                    db.execute("DELETE FROM after_range_drafts WHERE expert=? AND case_id=?",(expert,case_id))
             except sqlite3.IntegrityError as exc:
                 raise ValueError("Submission is locked and cannot be overwritten.") from exc
 
