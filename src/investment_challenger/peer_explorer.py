@@ -99,12 +99,19 @@ def member_table(master, catalog, cpi, versions, peer):
     return details
 
 
+def peer_source(local):
+    # A cloud proxy can bind Streamlit to loopback without a local master.
+    sources = (HOSTED_MASTER,PUBLISHED_MASTER)
+    if local:
+        master = Path(os.environ.get('IC_ORBIS_MASTER',str(Path.home()/'Downloads'/MASTER))).expanduser()
+        sources = (master,*sources)
+    return next((source for source in sources if source.is_file()),None)
+
+
 def show_peer_distribution(candidates, peers):
     local = runs_on_localhost()
-    master = Path(os.environ.get('IC_ORBIS_MASTER',str(Path.home()/'Downloads'/MASTER))).expanduser() if local else PUBLISHED_MASTER
-    if not local and HOSTED_MASTER.is_file():
-        master = HOSTED_MASTER
-    if not master.is_file():
+    master = peer_source(local)
+    if master is None:
         st.caption('The local Orbis master is unavailable. Set IC_ORBIS_MASTER to the original master CSV.'
                    if local else 'The benchmarks are available. An administrator can enable named peers by uploading the verified Orbis master.')
         st.dataframe(candidates,hide_index=True,width='stretch')
