@@ -1,5 +1,5 @@
 """Read-only evidence retained from the eleven standard worksheets."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import isclose, isfinite
 
 SHEETS = ('Read me', 'Company profile', 'P&L', 'Fixed assets', 'Balance sheet',
@@ -14,6 +14,7 @@ class WorkbookSource:
     formulas: list[dict]
     profile: dict
     findings: list[str]
+    row_numbers: dict[str, list[int]] = field(default_factory=dict)
 
     def line(self, sheet, label):
         """Look up a unique original row, preserving its original column positions."""
@@ -27,10 +28,10 @@ class WorkbookSource:
 
 
 def read_source(values, formulas):
-    raw, display, formula_records, issues = {}, {}, [], []
+    raw, display, formula_records, issues, row_numbers = {}, {}, [], [], {}
     for name in (*SHEETS, *(('Valuation references',) if 'Valuation references' in values else ())):
-        raw[name], display[name] = [], []
-        for row, expressions in zip(values[name].rows, formulas[name].rows, strict=True):
+        raw[name], display[name], row_numbers[name] = [], [], []
+        for number,(row,expressions) in enumerate(zip(values[name].rows,formulas[name].rows,strict=True),1):
             contents = tuple(c.value for c in row)
             formatted = []
             for cell, expr in zip(row, expressions, strict=True):
@@ -52,9 +53,10 @@ def read_source(values, formulas):
                     formatted.append('' if v is None else str(v))
             if any(v is not None for v in contents):
                 raw[name].append(contents)
+                row_numbers[name].append(number)
                 display[name].append(formatted)
     profile = {r[0]: r[1] for r in raw['Company profile'] if len(r) > 1 and r[1] is not None}
-    return WorkbookSource(raw, display, formula_records, profile, issues)
+    return WorkbookSource(raw, display, formula_records, profile, issues,row_numbers)
 
 
 def reconcile(source, years):

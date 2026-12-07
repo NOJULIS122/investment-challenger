@@ -1,6 +1,9 @@
 """Evidence-based Stage 2 deal checks, separate from the scored questionnaire."""
+from collections import Counter
 from datetime import date, datetime
 from math import isclose
+
+from openpyxl.utils import get_column_letter
 
 from . import calculations
 from .financial_review import clean, downside, profile_amount
@@ -31,7 +34,8 @@ def statement_bridge(case, view):
     col = next(i for i,cell in enumerate(headings) if str(cell)==year)
     year_columns = [i for i,cell in enumerate(headings) if str(cell).isdecimal() and len(str(cell))==4]
     explanation = headings.index('Explanation') if 'Explanation' in headings else None
-    for row in rows[start+1:]:
+    source_rows = case.source.row_numbers.get(SHEET,[])
+    for i,row in enumerate(rows[start+1:],start+1):
         label = str(row[0] or '')
         amount = clean(row[col]) if col<len(row) and type(row[col]) in (int,float) else None
         if label == total:
@@ -46,7 +50,8 @@ def statement_bridge(case, view):
                           for i in year_columns if i<len(row))>1
             recurring = repeats or any(term in label.lower()
                                        for term in ('salary','salaries','rent','ceo cost','staff','payroll'))
-            result['items'].append({'Adjustment':label,'Amount (€k)':amount,
+            source = f"'{SHEET}'!{get_column_letter(col+1)}{source_rows[i]}" if i<len(source_rows) else f'{SHEET} · {year}'
+            result['items'].append({'Adjustment':label,'Amount (€k)':amount,'Workbook source':source,
                                     'Evidence review':('Verify ongoing cost or replacement cost' if recurring else
                                                        'Verify amount and why it will not recur'),
                                     'Workbook explanation':str(row[explanation] or '') if explanation is not None and explanation<len(row) else ''})
@@ -85,6 +90,38 @@ def adjustment_totals(bridge, decisions):
         amounts = [amount for index,amount in items if decisions.get(index)==decision]
         totals.append({'Decision':label,'Lines':len(amounts),'Amount (€k)':sum(amounts)})
     return totals
+
+
+def normalisation_difference(deal, buyer_review):
+    """Match identically labelled lines, leaving replacements and unmatched items explicit."""
+    seller,buyer = deal['seller'],deal['buyer']
+    if not seller['reconciles'] or not buyer['reconciles']:
+        return []
+    buyer_review = buyer_review or {}
+    reviewed = buyer_review.get('ebitda') is not None
+    lines = buyer_review.get('lines',[])
+    rows = {}
+    statuses = {REVIEW_DECISIONS[0]:'Unverified',REVIEW_DECISIONS[1]:'Accepted',REVIEW_DECISIONS[2]:'Rejected'}
+    for role,bridge in (('Seller',seller),('Buyer',buyer)):
+        seen = Counter()
+        for index,item in enumerate(bridge['items']):
+            label = item['Adjustment']
+            normalized = label.casefold().strip()
+            key = normalized,seen[normalized]
+            seen[normalized] += 1
+            row = rows.setdefault(key,{'Adjustment':label,'Seller (€k)':None,'Buyer (€k)':None,
+                                       'Seller source':None,'Buyer source':None,'Buyer status':'No buyer line'})
+            row[f'{role} source'] = item.get('Workbook source')
+            amount = item['Amount (€k)']
+            if role=='Buyer':
+                decision = lines[index]['Decision'] if index<len(lines) else REVIEW_DECISIONS[0]
+                row['Buyer status'] = statuses.get(decision,'Unverified')
+                if reviewed and decision!=REVIEW_DECISIONS[1]:
+                    amount = 0
+            row[f'{role} (€k)'] = amount
+    for row in rows.values():
+        row['Change (€k)'] = (row['Buyer (€k)'] or 0)-(row['Seller (€k)'] or 0)
+    return list(rows.values())
 
 
 def valuation_bases(deal, reviewed=None):

@@ -87,10 +87,13 @@ def reveal(case,digest,expert,research,second):
         if saved.get('peer_policy')=='draft2' and not any(
             'catalog is unavailable' in item.get('Reason','') for item in saved['peers']
         ):
-            if 'deal' in saved:
+            prior_deal = saved.get('deal')
+            if prior_deal and all('Workbook source' in item for role in ('seller','buyer')
+                                  for item in prior_deal.get(role,{}).get('items',[])):
                 return saved
             deal = deal_results(case)
-            return {**saved,'deal':deal,'checks':[*saved['checks'],*deal_check_rows(deal)]}
+            checks = [row for row in saved['checks'] if int(row['Check'].split()[0])<=7]
+            return {**saved,'deal':deal,'checks':[*checks,*deal_check_rows(deal)]}
         st.caption('Financial findings below use the original workbook and current catalog. Your saved assessment is unchanged.')
         return analyse(case,digest,Thresholds(**saved['thresholds']),CATALOG,draft2=True)
     prefix = f'{expert}-{digest}'

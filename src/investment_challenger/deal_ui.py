@@ -2,10 +2,11 @@
 import pandas as pd
 import streamlit as st
 
-from .deal_review import REVIEW_DECISIONS, adjustment_totals, asking_price, reviewed_ebitda, valuation_bases
+from .deal_review import REVIEW_DECISIONS, adjustment_totals, asking_price, normalisation_difference, reviewed_ebitda, valuation_bases
 from .peer_explorer import explorer_rows
 from .financial_review import (
-    ENTRY_DEBT, ENTRY_FEES, ENTRY_VALUE, FIVE_YEAR_INPUTS, OPTIONAL_SCENARIO_INPUTS, SPONSOR_EQUITY,
+    ENTRY_CASH, ENTRY_DEBT, ENTRY_EXISTING_DEBT, ENTRY_FEES, ENTRY_VALUE, FIVE_YEAR_INPUTS, HOLDING_PERIOD,
+    OPTIONAL_SCENARIO_INPUTS, SPONSOR_EQUITY,
     five_year_defaults, five_year_downside, profile_amount,
 )
 
@@ -73,6 +74,14 @@ def adjusted_details(deal,key,saved=None):
         for role,tab in zip(('seller','buyer'),st.tabs(['Seller adjustments','Buyer normalisation'])):
             with tab:
                 review[role] = show_bridge(deal[role],key+'-'+role,(saved or {}).get(role),seller=role=='seller')
+        rows = normalisation_difference(deal,review['buyer'])
+        if rows:
+            basis = 'evidence-reviewed buyer' if review['buyer']['ebitda'] is not None else 'indicative workbook buyer'
+            change = sum(row['Change (€k)'] for row in rows)
+            st.markdown(f'**Seller-adjusted to {basis} EBITDA · {amount(change)}**')
+            st.caption('Both bridges start from reported EBITDA. Lines with the same label are shown side by side. '
+                       'Buyer-only and seller-only lines show where the normalisation differs.')
+            st.dataframe(rows,hide_index=True,width='stretch')
     return review
 
 
@@ -101,7 +110,7 @@ def price_details(deal,normalised):
 
 
 def scenario_inputs(case,key,initial=None):
-    st.caption('Five-year hold · 9 in a €m field means €9,000,000.')
+    st.caption('9 in a €m field means €9,000,000.')
     defaults = initial['inputs'] if initial is not None else {
         label:value for label,value in five_year_defaults(case).items() if label not in tuple(FIVE_YEAR_INPUTS)[:2]
     }
@@ -116,9 +125,12 @@ def scenario_inputs(case,key,initial=None):
 
     for index,label in enumerate(tuple(FIVE_YEAR_INPUTS)[:3]):
         inputs[label] = field(label,defaults.get(label),f'five-year-input-{index}')
+    saved_hold = (initial or {}).get('results',{}).get('assumptions',{}).get(HOLDING_PERIOD)
+    inputs[HOLDING_PERIOD] = field(HOLDING_PERIOD,defaults.get(HOLDING_PERIOD,saved_hold if initial else profile_amount(case,HOLDING_PERIOD)),
+                                 'holding-period')
     with st.expander('Acquisition financing',expanded=True):
-        st.caption('Entry EV and transaction costs are funded by sponsor equity and acquisition debt. '
-                   'Exit debt is a separate input.')
+        st.caption('Enter the debt being settled and the cash acquired at closing. Enter zero explicitly if either is absent. '
+                   'Acquired cash can be retained or used at closing. Enter exit debt separately.')
         options = ('Enter sponsor equity','Enter acquisition debt')
         mode = st.radio('Funding input',options,index=int(prior.get('mode')=='debt'),
                         horizontal=True,key=key+'-financing-mode')
@@ -126,7 +138,11 @@ def scenario_inputs(case,key,initial=None):
         raw_fees = profile_amount(case,'Transaction costs (EUR thousand)')
         financing = {'mode':'debt' if mode==options[1] else 'equity',
                      ENTRY_VALUE:field(ENTRY_VALUE,prior.get(ENTRY_VALUE,raw_ev/1000 if raw_ev is not None else None),'entry-ev'),
-                     ENTRY_FEES:field(ENTRY_FEES,prior.get(ENTRY_FEES,raw_fees/1000 if raw_fees is not None else None),'entry-fees')}
+                     ENTRY_FEES:field(ENTRY_FEES,prior.get(ENTRY_FEES,raw_fees/1000 if raw_fees is not None else None),'entry-fees'),
+                     ENTRY_EXISTING_DEBT:field(ENTRY_EXISTING_DEBT,prior.get(ENTRY_EXISTING_DEBT),'entry-existing-debt'),
+                     ENTRY_CASH:field(ENTRY_CASH,prior.get(ENTRY_CASH),'entry-cash'),
+                     'apply_entry_cash':st.checkbox('Use acquired cash at closing',value=prior.get('apply_entry_cash',False),
+                                                    key=key+'-entry-cash-used')}
         if financing['mode']=='equity':
             financing[SPONSOR_EQUITY] = field(SPONSOR_EQUITY,prior.get(SPONSOR_EQUITY,defaults.get(SPONSOR_EQUITY)),
                                              'five-year-input-3')
@@ -145,14 +161,16 @@ def scenario_headline(snapshot):
     if snapshot is None:
         return
     result = snapshot['results']
-    if 'financing' not in snapshot:
-        st.caption('Archived scenario from before explicit funding and exit inputs were required.')
+    if ENTRY_EXISTING_DEBT not in snapshot.get('financing',{}):
+        st.caption('Archived return from the earlier financing model. Revise the scenario to specify debt and cash at entry.')
     if result['moic'] is not None:
         irr = None if result['irr'] is None else 100*result['irr']
         st.caption('Investor scenario')
         st.markdown(f"**MOIC {amount(result['moic'],'×')} · IRR {amount(irr,'%')}**")
-        st.caption(f"Year 5 revenue {amount(result['exit_revenue']/1000,' €m')} · EBITDA "
-                   f"{amount(result['exit_ebitda']/1000,' €m')} · exit EV {amount(result['exit_ev']/1000,' €m')}")
+        years = result['assumptions']['Holding period (years)']
+        st.caption(f"Year 5 revenue {amount(result.get('year5_revenue',result['exit_revenue'])/1000,' €m')} · EBITDA "
+                   f"{amount(result.get('year5_ebitda',result['exit_ebitda'])/1000,' €m')}")
+        st.caption(f"Year {years:g} exit EV {amount(result['exit_ev']/1000,' €m')}.")
         st.caption(f"Exit equity {amount(result['exit_equity']/1000,' €m')} · initial sponsor equity "
                    f"{amount(result['assumptions']['Invested equity (EUR thousand)']/1000,' €m')}")
     if result['gap']:
@@ -175,12 +193,21 @@ def scenario_details(case,snapshot):
     result = snapshot['results']
     if (bridge:=result.get('acquisition_bridge')) and bridge['total_uses'] is not None:
         with st.expander('Acquisition financing bridge'):
-            names = (('Entry enterprise value','entry_ev'),('Transaction costs','fees'),('Total uses','total_uses'),
-                     ('Acquisition debt','acquisition_debt'),('Initial sponsor equity','sponsor_equity'))
+            names = [('Entry enterprise value','entry_ev')]
+            if 'seller_equity_price' in bridge:
+                names += [('Entry net debt','entry_net_debt'),('Seller equity purchase price','seller_equity_price'),
+                          ('Entry debt settled','entry_debt'),('Entry cash acquired','entry_cash')]
+            names += [('Transaction costs','fees'),('Total uses','total_uses')]
+            if 'cash_used' in bridge:
+                names.append(('Acquired cash applied','cash_used'))
+            names += [('Acquisition debt','acquisition_debt'),('Initial sponsor equity','sponsor_equity')]
             st.dataframe([{'Funding bridge':label,'Amount (€m)':bridge[field]} for label,field in names],
                          hide_index=True,width='stretch')
-            st.caption('Sources are acquisition debt plus sponsor equity. Uses are entry EV plus transaction costs. '
-                       'The calculation assumes cash-free, debt-free entry pricing.')
+            if 'cash_used' in bridge:
+                st.caption('Uses are seller equity purchase price, settlement of entry debt and fees. '
+                           'Sources are sponsor equity, new acquisition debt and any acquired cash applied.')
+            else:
+                st.caption('This earlier bridge funded entry EV plus fees on a cash-free, debt-free basis.')
     if result['moic'] is None:
         return
     assumptions = result['assumptions']
@@ -199,7 +226,8 @@ def scenario_details(case,snapshot):
             st.caption(f'Asking EV {amount(asking/1000," €m")} less sponsor equity {amount(entry_equity/1000," €m")} '
                        f'leaves {amount((asking-entry_equity)/1000," €m")} to explain before closing adjustments and fees.')
         st.caption('Year 5 revenue compounds starting revenue for five years. Year 5 EBITDA applies the margin to that '
-                   'revenue. Exit enterprise value multiplies EBITDA by the exit multiple.')
+                   'revenue. Exit enterprise value multiplies EBITDA at the selected holding period by the exit multiple. '
+                   'The entered margin is held constant and the growth rate is extended if the hold exceeds five years.')
         st.caption('Exit equity proceeds equal exit enterprise value plus cash less debt, floored at zero. '
                    'MOIC divides total proceeds by initial equity. IRR uses the annual equity cash flows.')
         st.dataframe([{'Return breakdown':label,'Amount (€m)':value/1000} for label,value in breakdown],
@@ -215,7 +243,7 @@ def scenario_details(case,snapshot):
                 description = 'Year-end distribution' if distributions else 'No distribution assumed'
             cash_flows.append({'Year':year,'Investor cash flow (€m)':value/1000,'Description':description})
         st.dataframe(cash_flows,hide_index=True,width='stretch')
-    if 'financing' in snapshot:
+    if ENTRY_EXISTING_DEBT in snapshot.get('financing',{}):
         with st.expander('Return sensitivity to growth and margin'):
             scenario_sensitivity(case,snapshot['inputs'],financing=snapshot['financing'])
 
@@ -333,13 +361,14 @@ def scenario_mapping():
 
 def scenario_snapshot_rows(before,after, *, show_status=False, after_submitted=False):
     """Summarize saved scenario inputs and results for comparison and export."""
-    metrics = {'Year 5 revenue (€m)':('exit_revenue',.001),'Year 5 EBITDA (€m)':('exit_ebitda',.001),
+    metrics = {'Year 5 revenue (€m)':('year5_revenue',.001),'Year 5 EBITDA (€m)':('year5_ebitda',.001),
                'Exit enterprise value (€m)':('exit_ev',.001),'Exit equity proceeds (€m)':('exit_equity',.001),
                'Downside MOIC (×)':('moic',1),
                'Downside IRR (%)':('irr',100)}
     rows = []
-    entry = {ENTRY_VALUE:'entry_ev',ENTRY_FEES:'fees',ENTRY_DEBT:'acquisition_debt'}
-    for label in (*FIVE_YEAR_INPUTS,*entry,*OPTIONAL_SCENARIO_INPUTS,*metrics):
+    entry = {ENTRY_VALUE:'entry_ev',ENTRY_FEES:'fees',ENTRY_EXISTING_DEBT:'entry_debt',ENTRY_CASH:'entry_cash',
+             'Entry net debt (€m)':'entry_net_debt','Acquired cash used (€m)':'cash_used',ENTRY_DEBT:'acquisition_debt'}
+    for label in (*FIVE_YEAR_INPUTS,HOLDING_PERIOD,*entry,*OPTIONAL_SCENARIO_INPUTS,*metrics):
         row = {'Item':label}
         numbers = {}
         for stage,snapshot in (('Investor BEFORE',before),('Investor AFTER',after)):
@@ -348,7 +377,11 @@ def scenario_snapshot_rows(before,after, *, show_status=False, after_submitted=F
                 if label in metrics:
                     field,scale = metrics[label]
                     result = snapshot['results'].get(field)
+                    if result is None and field in ('year5_revenue','year5_ebitda'):
+                        result = snapshot['results'].get(field.replace('year5','exit'))
                     value = result*scale if result is not None else None
+                elif label==HOLDING_PERIOD:
+                    value = snapshot['results'].get('assumptions',{}).get(HOLDING_PERIOD)
                 elif label in entry:
                     value = (snapshot['results'].get('acquisition_bridge') or {}).get(entry[label])
                 else:

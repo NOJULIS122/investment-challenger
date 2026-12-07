@@ -118,32 +118,42 @@ ENTRY_VALUE = 'Entry enterprise value (€m)'
 ENTRY_FEES = 'Transaction costs (€m)'
 ENTRY_DEBT = 'Acquisition debt financing (€m)'
 SPONSOR_EQUITY = 'Initial equity investment (€m)'
+ENTRY_EXISTING_DEBT = 'Entry debt to settle (€m)'
+ENTRY_CASH = 'Entry cash acquired (€m)'
+HOLDING_PERIOD = 'Holding period (years)'
 
 
 def acquisition_bridge(financing):
-    """Fund entry EV and closing fees with acquisition debt and sponsor equity."""
-    ev,fees = (financing.get(field) for field in (ENTRY_VALUE,ENTRY_FEES))
+    """Reconcile the equity purchase, debt settlement, fees and sources in euros millions."""
+    ev,fees,debt,cash = (financing.get(field) for field in (ENTRY_VALUE,ENTRY_FEES,ENTRY_EXISTING_DEBT,ENTRY_CASH))
     equity_mode = financing.get('mode')=='equity'
     source = SPONSOR_EQUITY if equity_mode else ENTRY_DEBT
     amount = financing.get(source)
-    bridge = {'entry_ev':ev,'fees':fees,'total_uses':None,'acquisition_debt':None,
+    bridge = {'entry_ev':ev,'fees':fees,'entry_debt':debt,'entry_cash':cash,'entry_net_debt':None,
+              'seller_equity_price':None,'cash_used':None,'total_uses':None,'acquisition_debt':None,
               'sponsor_equity':None,'gap':None}
-    missing = [field for field,value in ((ENTRY_VALUE,ev),(ENTRY_FEES,fees),(source,amount)) if value is None]
+    values = ((ENTRY_VALUE,ev),(ENTRY_FEES,fees),(ENTRY_EXISTING_DEBT,debt),(ENTRY_CASH,cash),(source,amount))
+    missing = [field for field,value in values if value is None]
     if missing:
         return {**bridge,'gap':'Missing scenario inputs · '+', '.join(missing)+'.'}
-    if not all(isfinite(value) for value in (ev,fees,amount)) or ev<=0 or fees<0 or amount<0:
-        return {**bridge,'gap':'Invalid scenario inputs · Entry EV must be positive and transaction costs and funding must be nonnegative.'}
-    uses = ev+fees
-    equity,debt = (amount,uses-amount) if equity_mode else (uses-amount,amount)
-    if not isfinite(uses) or equity<=0 or debt < -1e-9:
-        return {**bridge,'gap':'Invalid scenario inputs · Funding must cover entry EV plus fees with positive sponsor equity and nonnegative acquisition debt.'}
-    return {**bridge,'total_uses':uses,'acquisition_debt':max(0,debt),'sponsor_equity':equity}
+    if not all(isfinite(value) and value>=0 for _,value in values) or ev<=0:
+        return {**bridge,'gap':'Invalid scenario inputs · Entry EV must be positive and transaction costs, debt, cash and funding must be nonnegative.'}
+    net_debt = debt-cash
+    price = ev-net_debt
+    uses = price+debt+fees
+    cash_used = cash if financing.get('apply_entry_cash',False) else 0
+    external = uses-cash_used
+    equity,loan = (amount,external-amount) if equity_mode else (external-amount,amount)
+    if not isfinite(uses) or price<0 or equity<=0 or loan < -1e-9:
+        return {**bridge,'gap':'Invalid scenario inputs · The equity purchase price and acquisition debt must be nonnegative, and sponsor equity must be positive.'}
+    return {**bridge,'entry_net_debt':net_debt,'seller_equity_price':price,'cash_used':cash_used,
+            'total_uses':uses,'acquisition_debt':max(0,loan),'sponsor_equity':equity}
 
 
 def five_year_downside(case, inputs, *, financing=None):
     """Convert editable euro millions to the existing model's euro thousands."""
     fields = {**FIVE_YEAR_INPUTS,**OPTIONAL_SCENARIO_INPUTS}
-    overrides = {'Holding period (years)':5}
+    overrides = {HOLDING_PERIOD:inputs.get(HOLDING_PERIOD,5)}
     bridge = acquisition_bridge(financing) if financing is not None else None
     for label,field in fields.items():
         value = bridge['sponsor_equity'] if bridge is not None and label==SPONSOR_EQUITY else inputs.get(label)
@@ -202,6 +212,8 @@ def downside(case, overrides=None, *, replace_inputs=False):
         result['gap'] = 'Missing scenario inputs · ' + ', '.join(missing) + '.'
         return result
     try:
+        year5_revenue = revenue*(1+growth/100)**5
+        year5_ebitda = year5_revenue*margin/100
         exit_revenue = revenue*(1+growth/100)**years
         exit_ebitda = exit_revenue*margin/100
         exit_ev = exit_ebitda*multiple
@@ -209,12 +221,13 @@ def downside(case, overrides=None, *, replace_inputs=False):
         flows = [-equity]+[distributions]*int(years)
         flows[-1] += exit_equity
         proceeds = sum(flows[1:])
-        if not all(isfinite(x) for x in (exit_revenue,exit_ebitda,exit_ev,proceeds)):
+        if not all(isfinite(x) for x in (year5_revenue,year5_ebitda,exit_revenue,exit_ebitda,exit_ev,proceeds)):
             raise OverflowError
     except OverflowError:
         result['gap'] = 'Scenario values exceed a supported numerical range. Check growth and exit assumptions.'
         return result
     result.update(moic=c.moic(proceeds,equity).value,irr=c.irr(flows).value,
+                  year5_revenue=year5_revenue,year5_ebitda=year5_ebitda,
                   exit_revenue=exit_revenue,exit_ebitda=exit_ebitda,exit_ev=exit_ev,
                   exit_equity=exit_equity,total_proceeds=proceeds,annual_cash_flows=flows,
                   data_status='Calculated from explicit scenario inputs.')

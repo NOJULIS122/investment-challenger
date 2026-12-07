@@ -13,7 +13,7 @@ from .deal_ui import (
     scenario_details, scenario_evidence, scenario_headline, scenario_inputs, scenario_snapshot_rows,
 )
 from .evaluation import EvaluationStore
-from .financial_review import FIVE_YEAR_INPUTS, five_year_defaults
+from .financial_review import FIVE_YEAR_INPUTS, HOLDING_PERIOD, five_year_defaults
 from .peer_explorer import primary_peer_record, selected_cohorts
 from .text import WORKFLOW as W
 from .seller_review_ui import result_legend, seller_findings, show_check_summary, show_check_evidence
@@ -283,11 +283,13 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
 
     def scenario_assumptions(snapshot):
         if snapshot is None:
-            st.caption('No scenario saved.')
+            st.caption('Scenario not provided.')
             return
         labels = ('Growth','EBITDA margin','Exit multiple','Invested equity')
         for label,field,unit in zip(labels,FIVE_YEAR_INPUTS,('%','%','×','€m')):
             st.caption(f"{label} · {display(snapshot['inputs'].get(field),unit)}")
+        years = snapshot['results']['assumptions'].get(HOLDING_PERIOD)
+        st.caption(f"Hold · {f'{years:g} years' if years is not None else 'Not provided'}")
 
     def scenario_controls():
         nonlocal after_draft
@@ -349,7 +351,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
         label,is_downside = row['Financial assumption'],metric_key=='downside'
         with columns[0]:
             st.markdown(f'**{title}**')
-            st.caption('Five-year scenario' if is_downside else label)
+            st.caption('Downside scenario' if is_downside else label)
         with columns[1]:
             if is_downside:
                 for name,metric in (('Seller growth','growth'),('Seller EBITDA margin','margin')):

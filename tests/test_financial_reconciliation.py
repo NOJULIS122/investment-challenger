@@ -3,12 +3,12 @@ from pathlib import Path
 import pytest
 
 from investment_challenger.benchmarks import benchmark_severity
-from investment_challenger.deal_review import REVIEW_DECISIONS, adjustment_totals, deal_results, reviewed_ebitda, valuation_bases
+from investment_challenger.deal_review import REVIEW_DECISIONS, adjustment_totals, deal_results, normalisation_difference, reviewed_ebitda, valuation_bases
 from investment_challenger.evaluation import EvaluationStore
-from investment_challenger.financial_review import ENTRY_DEBT, ENTRY_FEES, ENTRY_VALUE, SPONSOR_EQUITY, acquisition_bridge, five_year_downside
+from investment_challenger.financial_review import ENTRY_CASH, ENTRY_DEBT, ENTRY_EXISTING_DEBT, ENTRY_FEES, ENTRY_VALUE, HOLDING_PERIOD, SPONSOR_EQUITY, acquisition_bridge, five_year_downside
 from investment_challenger.investor_workbook import read_investor_workbook
 from investment_challenger.peer_explorer import explorer_rows, primary_peer_record
-from investment_challenger.financial_review import cost_effect, fcff_reconciliation
+from investment_challenger.financial_review import cost_effect, fcff_reconciliation, year_kpis
 
 ROOT = Path(__file__).parents[1]
 
@@ -30,10 +30,10 @@ def test_indicative_numerical_severity_uses_tail_and_strict_thresholds():
 
 def test_scenario_reconciles_entry_sources_and_cash_flows_and_requires_explicit_values():
     case = example()
-    entry = {'mode':'debt',ENTRY_VALUE:18.5,ENTRY_FEES:.5,ENTRY_DEBT:10.}
+    entry = {'mode':'debt',ENTRY_VALUE:18.5,ENTRY_FEES:.5,ENTRY_DEBT:10.,ENTRY_EXISTING_DEBT:0.,ENTRY_CASH:0.}
     bridge = acquisition_bridge(entry)
     assert bridge['total_uses']==19. and bridge['sponsor_equity']==9.
-    assert acquisition_bridge({'mode':'equity',ENTRY_VALUE:18.5,ENTRY_FEES:.5,SPONSOR_EQUITY:9.})==bridge
+    assert acquisition_bridge({**entry,'mode':'equity',SPONSOR_EQUITY:9.})==bridge
     inputs = {'Annual revenue growth (%)':4.,'Year 5 EBITDA margin (%)':15.,'Exit EBITDA multiple (×)':6.,
               'Exit debt (€m)':2.,'Exit cash (€m)':.4,'Annual interim distributions (€m)':.2}
     result = five_year_downside(case,inputs,financing=entry)
@@ -53,12 +53,38 @@ def test_scenario_reconciles_entry_sources_and_cash_flows_and_requires_explicit_
     incomplete = five_year_downside(case,inputs,financing={**entry,ENTRY_FEES:None})
     assert incomplete['irr'] is None and 'Transaction costs' in incomplete['gap']
     assert acquisition_bridge({**entry,ENTRY_DEBT:20})['gap'].startswith('Invalid scenario inputs')
+    assert five_year_downside(case,{**inputs,HOLDING_PERIOD:None},financing=entry)['moic'] is None
+    assert five_year_downside(case,inputs,financing={**entry,ENTRY_CASH:None})['moic'] is None
+
+    terms = {**entry,ENTRY_EXISTING_DEBT:3.,ENTRY_CASH:1.}
+    retained = acquisition_bridge(terms)
+    assert retained['entry_net_debt']==2.
+    assert retained['seller_equity_price']==16.5
+    assert retained['total_uses']==20. and retained['sponsor_equity']==10.
+    applied = acquisition_bridge({**terms,'apply_entry_cash':True})
+    assert applied['total_uses']==applied['cash_used']+applied['sponsor_equity']+applied['acquisition_debt']
+    assert applied['sponsor_equity']==9.
+    shorter = five_year_downside(case,{**inputs,HOLDING_PERIOD:3.},financing=terms)
+    assert shorter['year5_revenue']==pytest.approx(revenue)
+    assert shorter['exit_revenue']==pytest.approx(float(case.actuals.iloc[-1]['Revenue'])*1.04**3)
+    assert len(shorter['annual_cash_flows'])==4
+    assert shorter['moic']==pytest.approx(sum(shorter['annual_cash_flows'][1:])/10000)
+    assert sum(value/(1+shorter['irr'])**i for i,value in enumerate(shorter['annual_cash_flows']))==pytest.approx(0,abs=1e-8)
 
 
 def test_multiples_reconcile_with_reported_adjusted_and_reviewed_buyer_ebitda():
     deal = deal_results(example())
     rows = valuation_bases(deal)
     assert [row['EBITDA (€k)'] for row in rows]==[2011,2476,2096]
+    difference = normalisation_difference(deal,None)
+    assert sum(row['Change (€k)'] for row in difference)==2096-2476
+    from openpyxl import load_workbook
+    book = load_workbook(ROOT/'examples/synthetic-investor-package.xlsx',data_only=True,read_only=True)
+    for bridge in ('seller','buyer'):
+        for item in deal[bridge]['items']:
+            sheet,cell = item['Workbook source'].split('!')
+            assert book[sheet.strip("'")][cell].value==item['Amount (€k)']
+    book.close()
     for row in rows:
         assert row['EV / EBITDA (×)']==pytest.approx(20000/row['EBITDA (€k)'])
     decisions = dict.fromkeys(range(len(deal['buyer']['items'])),REVIEW_DECISIONS[1])
@@ -115,3 +141,21 @@ def test_fcff_materiality_and_fixed_revenue_cost_effect():
     assert fcff_reconciliation({'Seller FCFF':4722.2,'FCFF':None})['status']=='Cannot check'
     assert cost_effect(20.,18.,45_000.)==pytest.approx(900.)
     assert cost_effect(20.,None,45_000.) is None
+
+@pytest.mark.parametrize('field,change,expected',[
+    ('EBIT',100.,70.),('Tax rate',.01,-50.),('D&A',100.,100.),
+    ('CAPEX',100.,-100.),('Change in operating NWC',100.,-100.),
+])
+def test_independent_fcff_reacts_to_every_input(field,change,expected):
+    case = example()
+    year = case.plan.index[-1]
+    inputs = {'EBIT':5000.,'Tax rate':.30,'D&A':900.,'CAPEX':600.,'Change in operating NWC':280.,
+              'Seller FCFF':3520.}
+    for key,value in inputs.items():
+        case.plan.loc[year,key] = value
+    assert year_kpis(case)[-1]['FCFF']==3520.
+    assert all(row['FCFF'] is None for row in year_kpis(case) if row['Period']=='Actual')
+    case.plan.loc[year,field]+=change
+    result = year_kpis(case)[-1]
+    assert result['Seller FCFF']==3520.
+    assert result['FCFF']==pytest.approx(3520+expected)

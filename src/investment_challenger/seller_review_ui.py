@@ -74,7 +74,7 @@ def operating_cost_comparisons(cohorts):
     return rows
 
 
-def operating_cost_bridge(metrics, cohorts, revenue):
+def operating_cost_bridge(metrics, cohorts, revenue, *, history_revenue=None):
     values = {row['Assumption']:row for row in metrics}
     explanations = {
         'staff':'Check headcount, pay and productivity. Automation or mix can support a lower ratio.',
@@ -86,12 +86,23 @@ def operating_cost_bridge(metrics, cohorts, revenue):
         row = values[PEER_MEASURES[metric][0]]
         history, forecast = row['History'],row['Seller plan']
         primary = preferred_cohort(cohorts,metric)
+        change = forecast-history if history is not None and forecast is not None else None
+        actual_spend = history*history_revenue/100 if history is not None and history_revenue is not None else None
+        forecast_spend = forecast*revenue/100 if forecast is not None and revenue is not None else None
+        interpretation = 'Historical or forecast ratio missing.'
+        if change is not None and change>=0:
+            interpretation = 'The plan assumes no reduction in this cost share.'
+        elif change is not None and actual_spend is not None and forecast_spend is not None:
+            interpretation = ('Lower cost share with higher absolute spending. Check the assumed operating leverage.'
+                              if forecast_spend>actual_spend else
+                              'Lower cost share with flat or lower spending. Check how the plan achieves the savings.')
+        elif change is not None:
+            interpretation = 'Lower cost share. Absolute spending cannot be compared.'
         rows.append({'Cost category':label, 'Latest actual (%)':history,'Year 5 forecast (%)':forecast,
-                     'Change (pp)':forecast-history if history is not None and forecast is not None else None,
-                     'EBITDA effect at Year 5 revenue (€k)':cost_effect(history,forecast,revenue),
+                     'Change (pp)':change,'EBITDA effect at Year 5 revenue (€k)':cost_effect(history,forecast,revenue),
                      'Primary peers':primary['Companies'] if primary else None,
                      'Peer finding':primary['Warning'] if primary else 'Cannot check',
-                     'Evidence to review':explanations[metric]})
+                     'Cost interpretation':interpretation,'Evidence to review':explanations[metric]})
     return rows
 
 
@@ -173,7 +184,7 @@ def seller_findings(review, deal, before, after):
         peer_text = 'No qualifying comparison'
         if primary:
             group = primary['NACE or related group']
-            peer_text = f"Primary · {group} · €{primary['Starting revenue band']} · {primary['Historical period']} · n={primary['Companies']} · {primary['Numerical signal']}"
+            peer_text = f"Primary · {group} · €{primary['Starting revenue band']} · {primary['Historical period']} · {primary['Accounting basis']} · n={primary['Companies']} · {primary['Numerical signal']}"
         name = f'{index:02d} · {title}'
         summary = {'Check':name,'Seller assumption':' · '.join(numeric_plan) or '—',
                    'Company history':' · '.join(numeric_history) or '—','Orbis peer comparison':peer_text,
@@ -272,7 +283,8 @@ def show_check_evidence(review, deal, key, finding, key_prefix, ebitda_review, s
         show_cash_reconciliation(review['kpis'][-1])
     if key=='staff':
         revenue = review['kpis'][-1].get('Revenue')
-        costs = operating_cost_bridge(metrics,cohorts,revenue)
+        history_revenue = next((row.get('Revenue') for row in reversed(review['kpis']) if row['Period']=='Actual'),None)
+        costs = operating_cost_bridge(metrics,cohorts,revenue,history_revenue=history_revenue)
         st.dataframe(costs,hide_index=True,width='stretch')
         effects = [row['EBITDA effect at Year 5 revenue (€k)'] for row in costs]
         if all(value is not None for value in effects):
@@ -310,6 +322,8 @@ def show_check_evidence(review, deal, key, finding, key_prefix, ebitda_review, s
             annual = pd.DataFrame(review['kpis']).reindex(columns=['Year','Period',*cols]).dropna(axis=1,how='all')
             if key=='cash_flow':
                 supplemental_cash_flow(review,available)
+                if any(row['Period']=='Actual' and row.get('FCFF') is None for row in review['kpis']):
+                    st.caption('Historical FCFF is unavailable in years with missing inputs such as the operating tax rate or operating NWC movement.')
             st.dataframe(annual,hide_index=True,width='stretch')
         if key=='adjusted_ebitda':
             st.caption(deal['adjustments_gap'])
