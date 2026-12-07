@@ -171,8 +171,10 @@ def render_app():
     assigned = assignments(db,expert) if research else None
     if assigned is not None:
         allowed = case_digests(assigned)
-        progress = ' · '.join(f'Case {label}: '+('Complete' if db.load(expert,key,2) else
-                            'Stage 2' if db.load(expert,key,1) else 'Stage 1')
+        progress = ' · '.join(f'Case {label}: '+('Complete' if db.final_feedback(expert,key) is not None else
+                            'Stage 4 · Feedback' if db.load(expert,key,3) else
+                            'Stage 3 · Downside' if db.load(expert,key,2) else
+                            'Stage 2 · AFTER' if db.load(expert,key,1) else 'Stage 1 · BEFORE')
                             for key,label in allowed.items())
         st.caption(progress)
         if digest not in allowed:
@@ -187,6 +189,8 @@ def render_app():
         st.error(f'Workbook import failed. {exc}')
         return
     first,second = [db.load(expert,digest,stage) for stage in (1,2)]
+    scenario_stage = db.load(expert,digest,3)
+    saved_feedback = db.final_feedback(expert,digest)
     if first:
         st.caption(f'{file.name} · {len(case.source.rows)} worksheets imported')
     else:
@@ -209,7 +213,9 @@ def render_app():
         st.warning(f'Excel working copy unavailable. {exc}')
     st.divider()
     st.caption('Stage 1 · Independent assessment' if first is None else
-               'Stage 2 · Compare and revise' if second is None else 'Assessment complete')
+               'Stage 2 · Compare and revise' if second is None else
+               'Assessment complete' if saved_feedback is not None else
+               'Stage 3 · Downside scenario' if scenario_stage is None else 'Stage 4 · Final evaluation')
     if first is None:
         st.write('Assess the seller’s assumptions first. Confirm your answers to reveal the comparison in this table.')
     else:
@@ -220,12 +226,12 @@ def render_app():
         with st.expander('Workbook checks and annual calculations'):
             details(review)
     rows = assessment_table(case,expert,digest,db,first,review,second,(revealed or {}).get('deal'),
-                            peer_review=revealed)
-    if second:
+                            peer_review=revealed,scenario_stage=scenario_stage,feedback=saved_feedback)
+    if saved_feedback is not None:
         findings = key_findings(review)
         gaps = [item for item in review.get('assessment_availability',{}).values() if item['Gap']]
         comparison = [r for _,r in rows]
-        feedback = [['Statement','Rating'],*zip(W['feedback'],second['feedback'])]
+        feedback = [['Statement','Rating'],*zip(W['feedback'],saved_feedback)]
         headlines = [summary for _,summary,*_ in seller_findings(revealed,revealed['deal'],first,second)]
         reviewed = second.get('ebitda_review',{}).get('buyer',{}).get('ebitda')
         valuation = records_table(valuation_bases(revealed['deal'],reviewed))
@@ -233,9 +239,17 @@ def render_app():
                   'Valuation multiples':valuation,
                   'Final feedback':feedback,'Key findings':records_table(findings)}
         tables = {'How to read the assessment':[['Section','What it shows'],*ASSESSMENT_GUIDE.items()],**tables}
-        if first.get('downside') or second.get('downside'):
-            tables['Downside scenarios'] = records_table(scenario_snapshot_rows(first.get('downside'),
-                                                                                second.get('downside')))
+        final_scenario = (scenario_stage or {}).get('downside') or second.get('downside')
+        if first.get('downside') or final_scenario:
+            tables['Downside scenarios'] = records_table(scenario_snapshot_rows(first.get('downside'),final_scenario))
+        if scenario_stage:
+            tables['Downside decision'] = [['Decision','Reason'],[scenario_stage['disposition'],scenario_stage['reason']]]
+        validation = [{'Stage':name,'Assumption':metric,'Range':str(check['range']),'Concern':check['rating'],
+                       'Confirmed':submission['validation']['confirmed'],'Warnings':' '.join(check['warnings'])}
+                      for name,submission in (('BEFORE',first),('AFTER',second))
+                      for metric,check in submission.get('validation',{}).get('checks',{}).items()]
+        if validation:
+            tables['Input validation'] = records_table(validation)
         if gaps:
             tables['Data gaps'] = records_table(gaps)
         if review.get('supplied_growth_references'):

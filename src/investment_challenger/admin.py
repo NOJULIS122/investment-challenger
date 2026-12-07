@@ -74,7 +74,9 @@ def admin_page():
         st.subheader(label)
         st.code(f'{base}/?mode=evaluation&expert={token}')
         status = [{'Case':letter,'Stage 1':db.load(token,digest,1) is not None,
-                   'Stage 2':db.load(token,digest,2) is not None}
+                   'Stage 2':db.load(token,digest,2) is not None,
+                   'Stage 3':db.load(token,digest,3) is not None or db.final_feedback(token,digest) is not None,
+                   'Stage 4':db.final_feedback(token,digest) is not None}
                   for digest,letter in case_digests(letters).items()]
         st.dataframe(status,hide_index=True)
-        st.caption('All assigned cases complete' if all(row['Stage 2'] for row in status) else 'Assessments outstanding')
+        st.caption('All assigned cases complete' if all(row['Stage 4'] for row in status) else 'Assessments outstanding')

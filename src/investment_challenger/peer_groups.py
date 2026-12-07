@@ -73,3 +73,22 @@ def select_peer_group(aggregates, *, industry, metric, revenue_group, period,
         if matches and matches[0].sample_size >= MIN_PEERS:
             return PeerSelection(industry, matches[0], (candidate,band)!=(candidates[0][0],candidates[0][1]), "Supplied aggregate selected; source and actual group must be displayed.")
     return PeerSelection(industry, None, False, "Cannot check — insufficient comparable companies.")
+
+def primary_peer_record(records):
+    """Select by comparability and catalog order, independently of the seller result."""
+    eligible = []
+    for peer in records:
+        period, band = peer.get('Period'),peer.get('Size')
+        target_basis = peer.get('Accounting-basis status')
+        original, group = peer.get('Original industry'),peer.get('Group')
+        if original and group!=original[:2] and not (group and group.startswith('Related: ') and peer.get('Level')==4):
+            continue
+        if ((peer.get('Valid peers') or 0) < MIN_PEERS
+                or target_basis not in ('Consolidated','Unconsolidated')
+                or peer.get('Comparison basis')!=target_basis
+                or peer.get('Period match')=='Previous five-year window'
+                or (period and peer.get('Benchmark period')!=period)
+                or not period or not band or peer.get('Selected revenue bands')!=band):
+            continue
+        eligible.append(peer)
+    return min(eligible,key=lambda peer:peer.get('Accounting comparability')!='Formal',default=None)

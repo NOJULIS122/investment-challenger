@@ -1,9 +1,10 @@
-"""Append-only local evaluation foundation; no live expert workflow yet."""
+"""Append-only evaluation submissions and resumable assessment progress."""
 import json
 import sqlite3
 from dataclasses import asdict
 from .data_validation import validate_numbers
 from .config import EVALUATION_THRESHOLDS
+from .peer_groups import primary_peer_record
 
 class EvaluationStore:
     """SQLite submissions keyed by pseudonymous expert, case and stage."""
@@ -13,6 +14,70 @@ class EvaluationStore:
             db.execute("CREATE TABLE IF NOT EXISTS submissions (expert TEXT, case_id TEXT, stage INTEGER, payload TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(expert, case_id, stage))")
             db.execute("CREATE TABLE IF NOT EXISTS after_range_drafts (expert TEXT, case_id TEXT, "
                        "payload TEXT NOT NULL, PRIMARY KEY(expert,case_id))")
+            db.execute("CREATE TABLE IF NOT EXISTS stage_drafts (expert TEXT, case_id TEXT, stage INTEGER, "
+                       "payload TEXT NOT NULL, PRIMARY KEY(expert,case_id,stage))")
+
+    def save_draft(self, expert, case_id, stage, draft):
+        with sqlite3.connect(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            records = self._records(db,expert,case_id)
+            self._require_stage(records,stage)
+            db.execute("INSERT INTO stage_drafts VALUES(?,?,?,?) ON CONFLICT(expert,case_id,stage) "
+                       "DO UPDATE SET payload=excluded.payload",(expert,case_id,stage,json.dumps(draft,allow_nan=False)))
+
+    def load_draft(self, expert, case_id, stage):
+        with sqlite3.connect(self.path) as db:
+            row = db.execute("SELECT payload FROM stage_drafts WHERE expert=? AND case_id=? AND stage=?",
+                             (expert,case_id,stage)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    @staticmethod
+    def _records(db,expert,case_id):
+        return {stage:json.loads(payload) for stage,payload in db.execute(
+            "SELECT stage,payload FROM submissions WHERE expert=? AND case_id=?",(expert,case_id))}
+
+    @staticmethod
+    def _require_stage(records, stage):
+        if set(records)!=set(range(1,stage)) or (records.get(2) or {}).get('feedback') is not None:
+            raise ValueError('This stage is locked or the preceding stages are incomplete.')
+
+    @staticmethod
+    def _insert(db,expert,case_id,stage,record):
+        db.execute("INSERT INTO submissions(expert,case_id,stage,payload) VALUES(?,?,?,?)",
+                   (expert,case_id,stage,json.dumps(record,allow_nan=False)))
+        db.execute("DELETE FROM stage_drafts WHERE expert=? AND case_id=? AND stage=?",(expert,case_id,stage))
+
+    def submit_scenario(self, expert, case_id, disposition, *, scenario=None, reason=''):
+        with sqlite3.connect(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            records = self._records(db,expert,case_id)
+            self._require_stage(records,3)
+            if disposition=='Keep':
+                scenario = records[1].get('downside')
+            elif disposition=='Unable to assess':
+                if not reason.strip():
+                    raise ValueError('Explain which scenario inputs are unavailable.')
+                scenario = None
+            elif disposition!='Revise':
+                raise ValueError('Choose Keep, Revise or Unable to assess.')
+            if disposition!='Unable to assess' and (
+                not scenario or scenario['results'].get('moic') is None or
+                (scenario['results'].get('gap') or '').startswith(('Missing','Invalid'))
+            ):
+                raise ValueError('Complete the scenario inputs or record why it is unavailable.')
+            self._insert(db,expert,case_id,3,dict(disposition=disposition,downside=scenario,reason=reason.strip()))
+
+    def submit_feedback(self, expert, case_id, feedback):
+        if not isinstance(feedback,(list,tuple)) or len(feedback)!=4 or any(type(v) is not int or not 1<=v<=5 for v in feedback):
+            raise ValueError('Answer all four usefulness questions.')
+        with sqlite3.connect(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._require_stage(self._records(db,expert,case_id),4)
+            self._insert(db,expert,case_id,4,dict(feedback=feedback))
+
+    def final_feedback(self, expert, case_id):
+        legacy = self.load(expert,case_id,2) or {}
+        return legacy.get('feedback') or (self.load(expert,case_id,4) or {}).get('feedback')
 
     def save_after_ranges(self, expert, case_id, ranges):
         """Save Stage 2 operating ranges for scenario prefill without submitting the assessment."""
@@ -38,16 +103,17 @@ class EvaluationStore:
         return json.loads(row[0]) if row else {}
 
     def submit(self, expert: str, case_id: str, stage: int, ratings: dict, feedback=None, *,
-               ranges=None, review=None, thresholds=None, downside=None, revision_notes=None, range_notes=None, ebitda_review=None):
+               ranges=None, review=None, thresholds=None, downside=None, revision_notes=None, range_notes=None,
+               ebitda_review=None, decisions=None, validation=None):
         """Stage 1 is immutable; Stage 2 must cover the same assumptions."""
         if not expert.strip() or not case_id.strip() or type(stage) is not int or stage not in (1,2) or not isinstance(ratings,dict):
             raise ValueError("Expert, case, stage and a ratings mapping are required.")
         if any(not isinstance(k,str) or not k or (v is not None and (type(v) is not int or not 1 <= v <= 5)) for k,v in ratings.items()):
             raise ValueError("Concern ratings must be 1–5 or None (N/A).")
-        if stage == 2 and (not isinstance(feedback, (list,tuple)) or len(feedback) != 4 or any(type(v) is not int or not 1 <= v <= 5 for v in feedback)):
-            raise ValueError("Stage 2 requires four feedback ratings, each 1–5.")
-        if stage == 1 and feedback is not None:
-            raise ValueError("Final feedback belongs to Stage 2.")
+        if feedback is not None:
+            raise ValueError('Feedback can only be saved after the separate assessment and scenario stages.')
+        if stage==2 and downside is not None:
+            raise ValueError('Save the final scenario in Stage 3.')
         ranges = {} if ranges is None else ranges
         if not isinstance(ranges, dict) or not ranges.keys() <= ratings.keys():
             raise ValueError("Each optional range must reference a rated assumption.")
@@ -60,6 +126,8 @@ class EvaluationStore:
                       thresholds=thresholds if thresholds is not None else asdict(EVALUATION_THRESHOLDS))
         if downside is not None:
             record['downside'] = downside
+        if validation:
+            record['validation'] = validation
         if stage==2 and ebitda_review:
             record['ebitda_review'] = ebitda_review
         if revision_notes:
@@ -70,18 +138,24 @@ class EvaluationStore:
             if not range_notes.keys()<=ranges.keys():
                 raise ValueError('Range rationales require a saved range.')
             record['range_notes'] = range_notes
-        payload = json.dumps(record,allow_nan=False)
         with sqlite3.connect(self.path) as db:
-            if stage == 2:
-                first = db.execute("SELECT payload FROM submissions WHERE expert=? AND case_id=? AND stage=1", (expert,case_id)).fetchone()
-                if first is None or set(json.loads(first[0])["ratings"]) != set(ratings):
-                    raise ValueError("Locked Stage 1 with matching assumptions required.")
-            try:
-                db.execute("INSERT INTO submissions(expert,case_id,stage,payload) VALUES(?,?,?,?)", (expert,case_id,stage,payload))
-                if stage==2:
-                    db.execute("DELETE FROM after_range_drafts WHERE expert=? AND case_id=?",(expert,case_id))
-            except sqlite3.IntegrityError as exc:
-                raise ValueError("Submission is locked and cannot be overwritten.") from exc
+            db.execute("BEGIN IMMEDIATE")
+            records = self._records(db,expert,case_id)
+            self._require_stage(records,stage)
+            if stage==2:
+                first = records[1]
+                if set(first['ratings']) != set(ratings):
+                    raise ValueError('Locked Stage 1 with matching assumptions required.')
+                expected = set(ratings)-{'downside'}
+                if not isinstance(decisions,dict) or set(decisions)!=expected or any(v not in ('Keep','Revise') for v in decisions.values()):
+                    raise ValueError('Choose Keep or Revise for each original financial assessment.')
+                for key in expected:
+                    if decisions[key]=='Keep' and (ratings[key]!=first['ratings'][key] or
+                        ranges.get(key)!=first.get('ranges',{}).get(key)):
+                        raise ValueError('A kept answer must match the locked BEFORE answer.')
+                record['decisions'] = decisions
+                db.execute("DELETE FROM after_range_drafts WHERE expert=? AND case_id=?",(expert,case_id))
+            self._insert(db,expert,case_id,stage,record)
 
     def load(self, expert, case_id, stage):
         with sqlite3.connect(self.path) as db:
@@ -89,15 +163,17 @@ class EvaluationStore:
         return None if row is None else json.loads(row[0])
 
 
-def compare_submissions(first, second, planted=()):
+def compare_submissions(first, second, planted=(), *, final_feedback=None):
     """Summarize paired ratings and compare initial judgments to each threshold."""
     review = second.get('review') or {}
     records = review.get('peers',[])
     peers = {row.get('Key'):row for row in records}
     if review.get('peer_policy')=='draft2':
         peers = {}
-        for row in sorted(records,key=lambda item:item.get('Accounting comparability')!='Formal'):
-            peers.setdefault(row.get('Key'),row)
+        for key in {row.get('Key') for row in records}:
+            peer = primary_peer_record(row for row in records if row.get('Key')==key)
+            if peer:
+                peers[key] = peer
     availability = (second.get('review') or {}).get('assessment_availability',{})
     changes, agreement = [], []
     for key, before in first['ratings'].items():
@@ -132,7 +208,7 @@ def compare_submissions(first, second, planted=()):
                                   expert_range_boundary=bound,
                                   expert_boundary_minus_cutoff=bound-boundary if bound is not None and boundary is not None else None))
     from collections import Counter
-    return dict(changes=changes, agreement=agreement, feedback=second['feedback'],
+    return dict(changes=changes, agreement=agreement, feedback=final_feedback if final_feedback is not None else second.get('feedback'),
                 agreement_counts=dict(Counter((row['outcome'] for row in agreement))),
                 additional_concerns=sum(row['additional_concern'] for row in changes),
                 additional_planted_concerns=sum(row['additional_concern'] and row['planted_weakness'] for row in changes))

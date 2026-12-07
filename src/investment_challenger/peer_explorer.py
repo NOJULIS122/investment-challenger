@@ -10,6 +10,7 @@ from .config import MIN_PEERS
 from .hosted_orbis import HOSTED_MASTER, runs_on_localhost
 from .orbis_members import OrbisMembers
 from .orbis_windows import MASTER
+from .peer_groups import primary_peer_record
 from .workbook_review import PEER_MEASURES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,21 +35,6 @@ def selected_cohorts(review, metric=None):
         if ((peer.get('Valid peers') or 0) >= MIN_PEERS
                 and (metric is None or peer['Key'] in RELATED_METRICS.get(metric,(metric,)))):
             yield peer
-
-
-def primary_peer_record(records):
-    """Select by comparability and catalog order, independently of the seller result."""
-    eligible = []
-    for peer in records:
-        period, band = peer.get('Period'),peer.get('Size')
-        target_basis = peer.get('Accounting-basis status')
-        if (peer.get('Period match')=='Previous five-year window'
-                or (period and peer.get('Benchmark period')!=period)
-                or (band and peer.get('Selected revenue bands')!=band)
-                or (target_basis in ('Consolidated','Unconsolidated') and peer.get('Comparison basis')!=target_basis)):
-            continue
-        eligible.append(peer)
-    return min(eligible,key=lambda peer:peer.get('Accounting comparability')!='Formal',default=None)
 
 
 def percentile_position(value, cuts):

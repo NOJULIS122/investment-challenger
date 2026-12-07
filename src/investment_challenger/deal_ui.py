@@ -25,7 +25,7 @@ def amount(value, suffix=' €k'):
     return 'Unavailable' if value is None else f'{value:,.2f}{suffix}'
 
 
-def show_bridge(bridge, key, saved=None, *, seller=False):
+def show_bridge(bridge, key, saved=None, *, seller=False, locked=False):
     st.write(f"Reported EBITDA {amount(bridge['reported'])} · Recalculated bridge {amount(bridge['calculated'])} "
              f"· Workbook total {amount(bridge['total'])}")
     if bridge['gap']:
@@ -42,7 +42,7 @@ def show_bridge(bridge, key, saved=None, *, seller=False):
     table['Decision'] = [lines[i]['Decision'] if i<len(lines) and lines[i]['Decision'] in REVIEW_DECISIONS
                          else REVIEW_DECISIONS[0] for i in table.index]
     table['Supporting evidence'] = [lines[i]['Supporting evidence'] if i<len(lines) else '' for i in table.index]
-    if saved is None:
+    if not locked:
         st.caption('Enter supporting evidence to accept a line. An acceptance with no evidence remains unverified.')
         table = st.data_editor(table,hide_index=True,width='stretch',key=key,
                                disabled=list(bridge['items'][0]),
@@ -68,12 +68,12 @@ def show_bridge(bridge, key, saved=None, *, seller=False):
     return {'ebitda':result,'lines':lines,'totals':totals}
 
 
-def adjusted_details(deal,key,saved=None):
+def adjusted_details(deal,key,saved=None,*,locked=False):
     with st.expander('Review EBITDA adjustments'):
         review = {}
         for role,tab in zip(('seller','buyer'),st.tabs(['Seller adjustments','Buyer normalisation'])):
             with tab:
-                review[role] = show_bridge(deal[role],key+'-'+role,(saved or {}).get(role),seller=role=='seller')
+                review[role] = show_bridge(deal[role],key+'-'+role,(saved or {}).get(role),seller=role=='seller',locked=locked)
         rows = normalisation_difference(deal,review['buyer'])
         if rows:
             basis = 'evidence-reviewed buyer' if review['buyer']['ebitda'] is not None else 'indicative workbook buyer'

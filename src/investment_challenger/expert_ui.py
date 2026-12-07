@@ -1,12 +1,13 @@
 """Single assessment grid with read-only seller and comparison columns."""
 import os
+from hashlib import sha256
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from .assessment_fields import DEAL_GROUPS, FIELDS, GROUPS, answer, display
-from .assessment_validation import downside_prefill, downside_warnings, range_error, range_warnings
+from .assessment_fields import ASSESSED_GROUPS, COST_SUBGROUPS, DEAL_GROUPS, FIELDS, GROUPS, answer, display
+from .assessment_validation import assessment_warnings, downside_prefill, downside_warnings, range_error, range_warnings
 from .benchmarks import benchmark_severity, numerical_signal
 from .deal_review import deal_results
 from .deal_ui import (
@@ -16,10 +17,10 @@ from .evaluation import EvaluationStore
 from .financial_review import FIVE_YEAR_INPUTS, HOLDING_PERIOD, five_year_defaults
 from .peer_explorer import primary_peer_record, selected_cohorts
 from .text import WORKFLOW as W
-from .seller_review_ui import result_legend, seller_findings, show_check_summary, show_check_evidence
+from .seller_review_ui import result_legend, seller_findings, show_check_summary, show_check_evidence, show_cost_assessment
 from .workbook_review import assessment_inputs, financial_metrics, numeric
 
-CHECKS = {key: check for _, key, check in GROUPS}
+CHECKS = {key: check for _, key, check in ASSESSED_GROUPS}
 SHORT_LABELS = {'productivity':'Year 5 revenue / employee (€k)',
                 'cash_flow':'Year 5 seller cash flow (€k)'}
 RATING = ['1','2','3','4','5','N/A']
@@ -43,7 +44,7 @@ def comparison_rows(case, before, review, after=None):
     metrics = {r['Assumption']:r for r in (review or {}).get('metrics',[])}
     checks = {r['Check'].split(' · ',1)[-1]:r for r in (review or {}).get('checks',[])}
     rows = []
-    for _,key,_ in GROUPS:
+    for _,key,_ in ASSESSED_GROUPS:
         label,unit,tail = FIELDS[key]
         value = planned[key]
         if key == 'cash_flow' and value is not None and not pd.notna(case.plan.iloc[-1].get('Seller FCFF')):
@@ -80,7 +81,7 @@ def comparison_rows(case, before, review, after=None):
                 level = benchmark_severity(metrics.get(label,{}).get('Seller plan'),peer,review.get('thresholds',{}),tail)
                 basis = 'Formal' if peer.get('Accounting comparability')=='Formal' else 'Indicative'
                 status = f'{basis} {level}' if level in ('Red','Amber') else level
-            elif key in ('growth','margin','staff'):
+            elif key in ('growth','margin','staff','materials','other_costs'):
                 status = 'Cannot check'
             if status == 'No percentile warning':
                 status = 'No warning'
@@ -171,165 +172,174 @@ def deal_assessment_rows(deal, first, second):
 
 
 @st.fragment
-def assessment_table(case, expert, digest, db, first, review, second, deal=None, *, peer_review=None):
-    availability = (review or {}).get('assessment_availability') or assessment_inputs(case)
+def assessment_table(case, expert, digest, db, first, review, second, deal=None, *,
+                     peer_review=None, scenario_stage=None, feedback=None):
+    availability = {**assessment_inputs(case),**(review or {}).get('assessment_availability',{})}
     rows = comparison_rows(case,first,review,second)
     deal = deal if deal is not None else deal_results(case)
     deal_rows, deal_flags = deal_assessment_rows(deal,first,second)
-    availability = {**availability,**deal_flags}
+    availability.update(deal_flags)
     rows.extend(deal_rows)
     lookup = dict(rows)
-    if peer_review is None:
-        peer_review = review
-    st.subheader('Investor assessment')
-    inline_findings = {}
-    if first:
-        inline_findings = {metric:evidence for metric,*evidence in seller_findings(peer_review,deal,first,second)}
-        st.caption('Review the finding in each row, then keep your first answer or revise it.')
-        result_legend()
-    if second:
-        st.success('Final assessment saved. The BEFORE and AFTER answers are locked.')
-    else:
-        st.caption('1 No concern · 2 Minor · 3 Moderate · 4 Serious · 5 Very serious · N/A Unable to assess.')
-        if not first:
-            st.caption('Ranges are optional. Use the units beside each check. For example, 2000 in a €k field means €2 million.')
-    stage = 2 if first else 1
+    peer_review = peer_review or review
+    stage = 1 if first is None else 2 if second is None else 3 if scenario_stage is None and feedback is None else 4
     key = f'assessment-{expert}-{digest}-{stage}'
-    # Previously locked submissions may contain retired items. Carry those
-    # answers forward without showing them or asking the investor to rate them again.
-    ratings = {k:v for k,v in (first or {}).get('ratings',{}).items()
-               if k not in lookup or not availability[k]['Scored']}
-    ranges = {k:v for k,v in (first or {}).get('ranges',{}).items() if k in ratings}
-    errors = []
-    missing_controls = []
-    after_draft = db.load_after_ranges(expert,digest) if first and not second else {}
-    initial_scenario = first.get('downside') if first else None
-    scenario = second.get('downside') if second else None
-    history, seller = financial_metrics(case)
+    draft = db.load_draft(expert,digest,stage) if feedback is None else {}
+    if stage==2 and not draft and (older:=db.load_after_ranges(expert,digest)):
+        draft = {'entered_bounds':older,'decisions':dict.fromkeys(older,'Revise answer')}
+    first_ratings = (first or {}).get('ratings',{})
+    first_ranges = (first or {}).get('ranges',{})
+    ratings, ranges = first_ratings.copy(), first_ranges.copy()
+    decisions = {metric:'Keep' for metric in first_ratings if metric not in lookup}
+    entered_bounds, entered_ratings, validation = {},{},{}
+    errors, missing_controls = [],[]
+    initial_scenario = (first or {}).get('downside')
+    saved_scenario = (scenario_stage or {}).get('downside') or (second or {}).get('downside')
+    scenario, disposition, reason = saved_scenario,None,''
+    history,seller = financial_metrics(case)
     history['cash_flow'] = numeric(case.actuals.iloc[-1].get('Seller FCFF'))
-    seller.update(adjusted_ebitda=deal['seller']['total'],asking_price=deal['ev'],
-                  downside=deal['scenario']['moic'])
-    investor_peers = {}
+    seller.update(adjusted_ebitda=deal['seller']['total'],asking_price=deal['ev'],downside=deal['scenario']['moic'])
+    investor_peers = {metric:primary_peer_record(peer for peer in selected_cohorts(peer_review,metric) if peer['Key']==metric)
+                      for metric in FIELDS} if first else {}
+    inline_findings = {metric:detail for metric,*detail in seller_findings(peer_review,deal,first,second)} if first else {}
+    st.subheader('Investor assessment')
     if first:
-        for peer in sorted(selected_cohorts(peer_review),
-                           key=lambda record: record.get('Accounting comparability')!='Formal'):
-            investor_peers.setdefault(peer['Key'],peer)
+        result_legend()
+    if feedback is not None:
+        st.success('Final assessment saved. The BEFORE and AFTER answers are locked.')
+    elif stage in (1,2):
+        st.caption('Concern ratings run from 1 (no concern) to 5 (very serious). Use N/A if you cannot assess an assumption. Ranges are optional.')
+    if stage==2 and st.button('Keep all first answers',key=key+'-keep-all'):
+        for metric in (first_ratings.keys() & lookup.keys())-{'downside'}:
+            st.session_state[f'{key}-{metric}-choice'] = 'Keep first answer'
 
-    def show_range_warning(metric_key,bounds,rating):
-        if not first or bounds is None:
+    def check_range(metric,bounds,rating):
+        if bounds is None:
             return
-        _,unit,tail = FIELDS[metric_key]
-        warnings = range_warnings(unit,bounds,rating,seller.get(metric_key),history.get(metric_key),
-                                  investor_peers.get(metric_key),seller_risk=tail)
+        _,unit,tail = FIELDS[metric]
+        warnings = assessment_warnings(metric,unit,bounds,rating,seller.get(metric),history.get(metric),
+                                       investor_peers.get(metric),seller_risk=tail)
         if warnings:
-            st.warning('Investor input · '+' '.join(warnings))
+            validation[metric] = {'range':bounds,'rating':rating,'warnings':warnings}
+            if stage==2 or st.session_state.get(key+'-pending'):
+                st.warning('Investor input · '+' '.join(warnings))
 
-    def assumption_inputs(metric_key):
-        if not availability[metric_key]['Scored']:
-            if metric_key!='downside':
-                st.caption('Assessment unavailable')
-            return
-        row = lookup[metric_key]
-        label,unit,_ = FIELDS[metric_key]
+    def assumption_inputs(metric):
+        row = lookup[metric]
+        label,unit,_ = FIELDS[metric]
         if second:
             st.write(row['Investor AFTER'])
-            st.caption('Revised' if row['Changed']=='Yes' else 'Unchanged')
-            show_range_warning(metric_key,second.get('ranges',{}).get(metric_key),second['ratings'].get(metric_key))
             return
-        if first and metric_key not in first['ratings']:
-            st.caption('This metric was not collected in the original submission.')
+        if stage==2 and metric not in first_ratings:
+            st.caption('Separate assessment not collected in the locked BEFORE submission.')
             return
-
-        widget = f'{key}-{metric_key}'
-        saved = first.get('ranges',{}).get(metric_key) if first else None
-        draft = after_draft.get(metric_key)
-        if first:
-            choice = st.radio(f'Answer for {label}',('Keep first answer','Revise answer'),
-                              index=int(draft is not None and draft!=saved),
-                              horizontal=True,key=widget+'-choice',label_visibility='collapsed')
-            if choice=='Keep first answer':
-                ratings[metric_key] = first['ratings'][metric_key]
-                if saved is not None:
-                    ranges[metric_key] = saved
-                show_range_warning(metric_key,saved,ratings[metric_key])
+        widget = f'{key}-{metric}'
+        saved = first_ranges.get(metric)
+        if stage==2:
+            if metric=='downside':
+                st.caption('The downside scenario is handled in Stage 3.')
                 return
-        editable_range = draft if draft is not None else saved
+            options = ('Keep first answer','Revise answer') if availability[metric]['Scored'] else ('Keep first answer',)
+            prior = draft.get('decisions',{}).get(metric)
+            choice = st.radio(f'Answer for {label}',options,index=options.index(prior) if prior in options else None,
+                              horizontal=True,key=widget+'-choice',label_visibility='collapsed')
+            if choice is None:
+                errors.append(f'{label}: choose Keep or Revise.')
+                return
+            decisions[metric] = 'Keep' if choice=='Keep first answer' else 'Revise'
+            if decisions[metric]=='Keep':
+                check_range(metric,saved,ratings[metric])
+                return
+        if not availability[metric]['Scored']:
+            ratings[metric] = None
+            st.caption('N/A · Required workbook information is unavailable.')
+            return
+        editable_range = draft.get('entered_bounds',{}).get(metric,saved or [None,None])
         left,right,concern = st.columns([1,1,1.4],gap='small')
-        with left, st.container(key=widget+'-min-field'):
-            lo = st.number_input('Min',value=float(editable_range[0]) if editable_range else None,key=widget+'-minimum',format='%.3f',
-                                 help=f'Realistic minimum in {unit}')
-        with right, st.container(key=widget+'-max-field'):
-            hi = st.number_input('Max',value=float(editable_range[1]) if editable_range else None,key=widget+'-maximum',format='%.3f',
-                                 help=f'Realistic maximum in {unit}')
+        bounds = []
+        for index,(column,name) in enumerate(((left,'Min'),(right,'Max'))):
+            field = f'{widget}-{"minimum" if index==0 else "maximum"}'
+            if field not in st.session_state and editable_range[index] is not None:
+                st.session_state[field] = float(editable_range[index])
+            with column, st.container(key=f'{widget}-{name.lower()}-field'):
+                bounds.append(st.number_input(name,value=None,key=field,format='%.3f',
+                                              help=f'Realistic {name.lower()} in {unit}'))
+        options = ('Keep original',*RATING) if first else tuple(RATING)
+        prior = draft.get('entered_ratings',{}).get(metric,'Keep original' if first else None)
         with concern, st.container(key=widget+'-rating-field'):
-            selection = st.selectbox('Concern rating', ['Keep original',*RATING] if first else RATING,
-                                     index=0 if first else None,placeholder='1–5 or N/A',key=widget+'-concern')
+            selection = st.selectbox('Concern rating', options,index=options.index(prior) if prior in options else None,
+                                     placeholder='1–5 or N/A',key=widget+'-concern')
+        entered_bounds[metric],entered_ratings[metric] = bounds,selection
         if selection is None:
             missing_controls.append(widget+'-rating-field')
             errors.append(f'{label}: choose a concern rating or N/A.')
-        ratings[metric_key] = (first['ratings'][metric_key] if selection=='Keep original' else
-                               None if selection in (None,'N/A') else int(selection))
+        ratings[metric] = (first_ratings[metric] if selection=='Keep original' else
+                           None if selection in (None,'N/A') else int(selection))
+        ranges.pop(metric,None)
+        lo,hi = bounds
         if lo is None and hi is None:
             return
-        if problem:=range_error(metric_key,lo,hi):
-            if lo is None or hi is not None:
-                missing_controls.append(widget+'-min-field')
-            if hi is None or lo is not None:
-                missing_controls.append(widget+'-max-field')
+        if problem:=range_error(metric,lo,hi):
+            missing_controls.extend(f'{widget}-{name}-field' for name in ('min','max'))
             errors.append(f'{label} ({unit}) · {problem}')
             return
-        ranges[metric_key] = [lo,hi]
-        show_range_warning(metric_key,ranges[metric_key],ratings[metric_key])
+        ranges[metric] = bounds
+        check_range(metric,bounds,ratings[metric])
 
     def scenario_assumptions(snapshot):
         if snapshot is None:
             st.caption('Scenario not provided.')
             return
-        labels = ('Growth','EBITDA margin','Exit multiple','Invested equity')
-        for label,field,unit in zip(labels,FIVE_YEAR_INPUTS,('%','%','×','€m')):
+        for label,field,unit in zip(('Growth','EBITDA margin','Exit multiple','Invested equity'),
+                                    FIVE_YEAR_INPUTS,('%','%','×','€m')):
             st.caption(f"{label} · {display(snapshot['inputs'].get(field),unit)}")
         years = snapshot['results']['assumptions'].get(HOLDING_PERIOD)
         st.caption(f"Hold · {f'{years:g} years' if years is not None else 'Not provided'}")
 
     def scenario_controls():
-        nonlocal after_draft
-        if second:
-            scenario_assumptions(scenario)
-            return scenario
-        if first and initial_scenario:
-            choice = st.radio('Downside assumptions',('Keep first scenario','Revise scenario'),
-                              horizontal=True,key=key+'-scenario-choice')
-            if choice=='Keep first scenario':
-                return {field:value for field,value in initial_scenario.items() if field!='rationale'}
-        if first:
-            operating = {metric:bounds for metric,bounds in ranges.items() if metric in ('growth','margin')}
-            if st.button('Save AFTER ranges for this scenario',disabled=not operating or bool(errors),key=key+'-save-ranges'):
-                try:
-                    db.save_after_ranges(expert,digest,operating)
-                except ValueError as exc:
-                    st.error(str(exc))
-                else:
-                    after_draft = operating
-            values = downside_prefill(after_draft)
+        nonlocal disposition,reason
+        if stage==2:
+            st.caption('Save the financial AFTER answers to unlock the scenario decision.')
+            return initial_scenario
+        if stage==4:
+            if scenario_stage and scenario_stage['disposition']=='Unable to assess':
+                st.caption('Unable to assess · '+scenario_stage['reason'])
+            else:
+                scenario_assumptions(saved_scenario)
+            return saved_scenario
+        if stage==3:
+            complete_before = initial_scenario and initial_scenario['results'].get('moic') is not None
+            options = ('Keep first scenario','Revise scenario','Unable to assess') if complete_before else (
+                'Revise scenario','Unable to assess')
+            prior = draft.get('disposition')
+            disposition = st.radio('Downside assumptions',options,index=options.index(prior) if prior in options else None,
+                                   horizontal=True,key=key+'-scenario-choice')
+            if disposition=='Keep first scenario':
+                return initial_scenario
+            if disposition=='Unable to assess':
+                reason = st.text_input('Why is the downside scenario unavailable?',value=draft.get('reason',''),
+                                       max_chars=500,key=key+'-reason')
+                return None
+            if disposition is None:
+                return None
+            values = downside_prefill(second.get('ranges',{}))
             if st.button('Prefill from saved AFTER ranges',disabled=not values,key=key+'-prefill'):
                 for index,label in enumerate(FIVE_YEAR_INPUTS):
                     if label in values:
                         st.session_state[f'{key}-five-year-input-{index}'] = float(values[label])
                 st.session_state[key+'-prefill-source'] = values
             if values:
-                st.caption('Saved minima · '+' · '.join(f'{label} {value:g}%' for label,value in values.items()))
-        edited = scenario_inputs(case,key,initial_scenario)
-        if first and key+'-prefill-source' in st.session_state:
-            prefilled = st.session_state[key+'-prefill-source']
-            if prefilled:
-                edited['prefill'] = prefilled
-                st.caption('Imported AFTER minima · '+' · '.join(f'{label} {value:g}%' for label,value in prefilled.items()))
-            else:
-                st.caption('Enter an AFTER growth or margin range to use its minimum.')
+                st.caption('Saved AFTER minima · '+' · '.join(f'{label} {value:g}%' for label,value in values.items()))
+        edited = scenario_inputs(case,key,draft.get('downside') or initial_scenario)
+        prefilled = st.session_state.get(key+'-prefill-source') or (draft.get('downside') or {}).get('prefill')
+        if prefilled:
+            edited['prefill'] = prefilled
+            st.caption('Imported AFTER minima · '+' · '.join(
+                f"{label} {value:g}%"+(' (edited)' if edited['inputs'].get(label)!=value else '') for label,value in prefilled.items()))
         gap = edited['results']['gap'] or ''
         if gap.startswith('Invalid scenario inputs'):
             errors.append(gap)
-        elif not first and gap.startswith('Missing scenario inputs'):
+        elif stage==1 and gap.startswith('Missing scenario inputs'):
             st.caption(gap)
         return edited
 
@@ -345,13 +355,14 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
         if warnings:
             st.warning('Downside inputs · '+' '.join(warnings))
 
-    def metric(metric_key, title, columns, normalised):
+    def render_metric(metric_key,title,columns,normalised=None):
         nonlocal scenario
         row = lookup[metric_key]
-        label,is_downside = row['Financial assumption'],metric_key=='downside'
+        is_downside = metric_key=='downside'
+        is_cost = metric_key in ('staff','materials','other_costs')
         with columns[0]:
             st.markdown(f'**{title}**')
-            st.caption('Downside scenario' if is_downside else label)
+            st.caption('Downside scenario' if is_downside else row['Financial assumption'])
         with columns[1]:
             if is_downside:
                 for name,metric in (('Seller growth','growth'),('Seller EBITDA margin','margin')):
@@ -359,7 +370,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 ev = seller['asking_price']
                 st.caption('Asking EV · '+display(ev/1000 if ev is not None else None,'€m'))
             else:
-                st.write(inline_findings[metric_key][0]['Seller assumption'] if first else row['Seller plan'])
+                st.write(inline_findings[metric_key][0]['Seller assumption'] if first and not is_cost else row['Seller plan'])
         if first:
             with columns[2]:
                 if is_downside:
@@ -367,7 +378,10 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 else:
                     st.write(row['Investor BEFORE'])
             with columns[3]:
-                show_check_summary(metric_key,inline_findings[metric_key],deal=deal,normalised=normalised)
+                if is_cost:
+                    show_cost_assessment(metric_key,peer_review,deal)
+                else:
+                    show_check_summary(metric_key,inline_findings[metric_key],deal=deal,normalised=normalised)
         with columns[4] if first else columns[2]:
             assumption_inputs(metric_key)
             if is_downside:
@@ -382,7 +396,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                'Financial assumption','Seller’s figure','Investor BEFORE')
     widths = [1.35,1.25,1.2,2.7,2.3] if first else [1.7,1,2.2]
     st.html(f'<style>[class*="st-key-{key}-row-"]{{border-top:1px solid rgba(120,130,140,.35);padding-top:.75rem;}}</style>')
-    form = st.container() if first else st.form(key,border=False)
+    form = st.form(key,border=False) if stage==1 else st.container()
     with form:
         for column, heading in zip(st.columns(widths,gap='small'),headers):
             column.markdown(f'**{heading}**')
@@ -390,45 +404,68 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
         for number,(title,metric_key,_) in enumerate((*GROUPS,*DEAL_GROUPS),1):
             with st.container(key=f'{key}-row-{metric_key}',gap='small'):
                 normalised = ebitda_review.get('buyer',{}).get('ebitda')
-                metric(metric_key,f'{number:02d} · {title}',st.columns(widths,gap='small'),normalised)
+                row_title = f'{number:02d} · {title}'
+                if metric_key=='staff':
+                    row_title += ' · Staff costs / revenue'
+                    if first and not all(metric in first_ratings for _,metric,_ in COST_SUBGROUPS):
+                        st.caption('The earlier submission lacks separate operating-cost answers. Its original answers remain locked.')
+                render_metric(metric_key,row_title,st.columns(widths,gap='small'),normalised)
+                if metric_key=='staff':
+                    for cost_title,cost_key,_ in COST_SUBGROUPS:
+                        with st.container(key=f'{key}-row-{cost_key}',gap='small'):
+                            render_metric(cost_key,cost_title,st.columns(widths,gap='small'))
                 if first:
                     ebitda_review = show_check_evidence(peer_review,deal,metric_key,inline_findings[metric_key],
-                                                        key,ebitda_review,(second or {}).get('ebitda_review'))
+                                                        key,ebitda_review,(second or {}).get('ebitda_review') or draft.get('ebitda_review'),
+                                                        locked=second is not None)
                     if metric_key=='downside':
                         with st.expander('Downside assumptions and benchmarks'):
                             scenario_evidence(peer_review,first,second)
                             if initial_scenario or scenario:
-                                st.dataframe(scenario_snapshot_rows(initial_scenario,(second or {}).get('downside'),
-                                                                         show_status=True,after_submitted=second is not None),
+                                st.dataframe(scenario_snapshot_rows(initial_scenario,saved_scenario,
+                                                                         show_status=True,after_submitted=scenario_stage is not None or feedback is not None),
                                              hide_index=True,width='stretch')
                         scenario_details(case,scenario)
-        gaps = [item for key,item in availability.items() if item['Gap']
-                and (key!='cash_flow' or not first) and key!='downside'
-                and (key not in deal_flags or not item['Scored'])]
+        gaps = [item for name,item in availability.items() if item['Gap']
+                and (name!='cash_flow' or not first) and name!='downside'
+                and (name not in deal_flags or not item['Scored'])]
         if gaps:
             st.markdown('**Data gaps**')
             for item in gaps:
                 st.caption(f"{item['Check']} · {item['Gap']}")
-        if second:
+        if feedback is not None:
             with st.expander('Saved feedback'):
-                for label,rating in zip(W['feedback'],second['feedback']):
+                for label,rating in zip(W['feedback'],feedback):
                     st.caption(f'{rating}/5 · {label}')
             return rows
-        feedback = None
-        if first:
+
+        ratings_feedback = []
+        if stage==4:
             st.markdown('**Was the tool helpful?** · 1 strongly disagree to 5 strongly agree')
-            feedback = []
+            defaults = draft.get('feedback',[None]*4)
             for i,label in enumerate(W['feedback']):
-                field = f'{key}-feedback-field-{i}'
-                with st.container(key=field):
-                    value = st.selectbox(label,[1,2,3,4,5],index=None,key=f'{key}-feedback-{i}')
-                feedback.append(value)
-                if value is None:
-                    missing_controls.append(field)
-            if None in feedback:
-                errors.append('Answer all four usefulness questions.')
-        submit = st.button('Save final assessment',type='primary',key=key+'-save') if first else (
-            st.form_submit_button('Confirm independent assessment',type='primary'))
+                rating = defaults[i]
+                ratings_feedback.append(st.selectbox(label,[1,2,3,4,5],index=rating-1 if rating else None,
+                                                     key=f'{key}-feedback-{i}'))
+
+        confirmation = sha256(repr(sorted(validation.items())).encode()).hexdigest() if validation else None
+        confirmed = False
+        if confirmation and (stage==2 or st.session_state.get(key+'-pending')):
+            confirmed = st.checkbox('I verified the flagged ranges, units and concern ratings',
+                                    key=f'{key}-confirm-{confirmation}')
+        option = st.form_submit_button if stage==1 else st.button
+        submit = option({1:'Confirm independent assessment',2:'Save AFTER assessment',3:'Save downside decision',
+                         4:'Save final assessment'}[stage],type='primary')
+        draft_button = option('Save progress')
+        if draft_button:
+            try:
+                db.save_draft(expert,digest,stage,dict(entered_bounds=entered_bounds,entered_ratings=entered_ratings,
+                    decisions={metric:('Keep first answer' if choice=='Keep' else 'Revise answer')
+                               for metric,choice in decisions.items()},downside=scenario if stage in (1,3) else None,
+                    disposition=disposition,reason=reason,feedback=ratings_feedback,ebitda_review=ebitda_review))
+                st.success('Progress saved. Reopen this link and upload the same workbook to resume.')
+            except ValueError as error:
+                st.error(str(error))
         if submit:
             if errors:
                 if missing_controls:
@@ -437,12 +474,27 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                         ('[data-testid="stSelectbox"] [role="group"]','[data-testid="stNumberInput"] input'))
                     st.html(f'<style>{selectors}{{outline:2px solid #b42318;outline-offset:1px;border-radius:6px;}}</style>')
                 st.error(' '.join(errors))
+            elif stage in (1,2) and confirmation and not confirmed:
+                st.session_state[key+'-pending'] = True
+                if stage==1:
+                    st.rerun()
+                st.error('Correct or explicitly confirm the flagged inputs before saving.')
             else:
                 try:
-                    snapshot = {**review,'assessment_availability':availability} if first else None
-                    db.submit(expert,digest,stage,ratings,feedback,ranges=ranges,review=snapshot,
-                              thresholds=review['thresholds'] if review else None,downside=scenario,
-                              ebitda_review=ebitda_review if first else None)
+                    if stage in (1,2):
+                        if stage==2:
+                            decisions.pop('downside',None)
+                        snapshot = {**review,'assessment_availability':availability} if stage==2 else None
+                        db.submit(expert,digest,stage,ratings,ranges=ranges,review=snapshot,
+                                  thresholds=review['thresholds'] if review else None,
+                                  downside=scenario if stage==1 else None,
+                                  ebitda_review=ebitda_review if stage==2 else None,decisions=decisions,
+                                  validation={'confirmed':True,'checks':validation} if validation else None)
+                    elif stage==3:
+                        choice = {'Keep first scenario':'Keep','Revise scenario':'Revise'}.get(disposition,disposition)
+                        db.submit_scenario(expert,digest,choice,scenario=scenario,reason=reason)
+                    else:
+                        db.submit_feedback(expert,digest,ratings_feedback)
                 except ValueError as error:
                     st.error(str(error))
                 else:

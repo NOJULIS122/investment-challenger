@@ -3,7 +3,7 @@ from math import isfinite
 
 from .config import MIN_PEERS
 
-NONNEGATIVE = {'staff','productivity','capex','asking_price','downside'}
+NONNEGATIVE = {'staff','materials','other_costs','productivity','capex','asking_price','downside'}
 
 
 def range_error(metric, lower, upper):
@@ -59,6 +59,32 @@ def range_warnings(unit,bounds,rating,seller,history,peer=None,*,seller_risk='hi
                 break
     if rating==1 and seller_differs:
         warnings.append('Verify your concern rating of 1 given the difference from the seller figure.')
+    return warnings
+
+
+PERCENTAGE_REVIEW = {
+    'growth':(-80,100,30),'margin':(-100,100,35),'staff':(0,100,40),
+    'materials':(0,100,45),'other_costs':(0,100,35),'capex':(0,100,30),'nwc':(-100,100,50),
+}
+
+
+def assessment_warnings(metric, unit, bounds, rating, seller, history, peer=None, *, seller_risk='high'):
+    """Screen endpoints as well as range positions. All findings here are advisory."""
+    lower,upper = bounds
+    warnings = []
+    if metric in PERCENTAGE_REVIEW:
+        minimum,maximum,width = PERCENTAGE_REVIEW[metric]
+        if lower<minimum or upper>maximum:
+            warnings.append(f'An endpoint is outside the {minimum:g}% to {maximum:g}% review band. Verify the percentage and decimal place.')
+        if upper-lower>width:
+            warnings.append(f'The range spans {upper-lower:,.1f} percentage points. Check whether both endpoints are intentional.')
+    else:
+        scale = max((abs(value) for value in (seller,history) if value is not None and isfinite(value)),default=0)
+        if scale and upper-lower>1.5*scale:
+            warnings.append(f'The range is wider than 150% of the largest available reference. Verify the endpoints and {unit} units.')
+        if scale and max(abs(lower),abs(upper))>=10*scale:
+            warnings.append(f'An endpoint is at least ten times the reference scale. Check the units ({unit}) and decimal place.')
+    warnings.extend(range_warnings(unit,bounds,rating,seller,history,peer,seller_risk=seller_risk))
     return warnings
 
 

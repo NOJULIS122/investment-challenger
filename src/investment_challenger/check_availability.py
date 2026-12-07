@@ -4,7 +4,9 @@ from math import isfinite
 CHECK_INPUTS = {
     'growth': ('Revenue growth', 'Positive latest actual and Year 5 revenue'),
     'margin': ('EBITDA margin', 'Year 5 EBITDA and positive revenue'),
-    'staff': ('Operating costs', 'Year 5 staff costs and positive revenue'),
+    'staff': ('Staff costs', 'Year 5 staff costs and positive revenue'),
+    'materials': ('Material costs', 'Year 5 material costs and positive revenue'),
+    'other_costs': ('Other operating expenses', 'Year 5 other operating expenses and positive revenue'),
     'productivity': ('Staff productivity', 'Year 5 headcount and positive revenue'),
     'capex': ('Investment', 'Year 5 CAPEX and positive revenue'),
     'nwc': ('Working capital', 'Opening trade balances, annual movements and positive Year 5 revenue'),
@@ -36,10 +38,12 @@ def missing_fields(case, key):
     required = [(closing,'Revenue',f'{year} forecast revenue',lambda v: v>0)]
     if key=='growth':
         required.append((opening,'Revenue',f'{actual_year} actual revenue',lambda v: v>0))
-    elif key in ('margin','staff','productivity','capex'):
+    elif key in ('margin','staff','materials','other_costs','productivity','capex'):
         field,label,valid = {
             'margin':('EBITDA','EBITDA',lambda v: True),
             'staff':('Staff costs','staff costs',lambda v: v>=0),
+            'materials':('Material costs','material costs',lambda v: v>=0),
+            'other_costs':('Other costs','other operating expenses',lambda v: v>=0),
             'productivity':('Employees','year-end headcount',lambda v: v>0),
             'capex':('CAPEX','CAPEX',lambda v: v>=0),
         }[key]

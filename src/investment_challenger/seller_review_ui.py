@@ -6,6 +6,7 @@ import streamlit as st
 
 from .deal_review import valuation_bases
 from .financial_review import cost_effect, fcff_reconciliation
+from .historical_findings import historical_assessment
 from .deal_ui import adjusted_details, price_details
 from .assessment_fields import DEAL_GROUPS, GROUPS, answer, display
 from .peer_explorer import explorer_rows, show_metric_peers
@@ -185,21 +186,25 @@ def seller_findings(review, deal, before, after):
         if primary:
             group = primary['NACE or related group']
             peer_text = f"Primary · {group} · €{primary['Starting revenue band']} · {primary['Historical period']} · {primary['Accounting basis']} · n={primary['Companies']} · {primary['Numerical signal']}"
+        history_status,history_finding = historical_assessment(key,review,deal)
+        peer_status = primary['Warning'] if primary else 'Cannot check'
         name = f'{index:02d} · {title}'
         summary = {'Check':name,'Seller assumption':' · '.join(numeric_plan) or '—',
                    'Company history':' · '.join(numeric_history) or '—','Orbis peer comparison':peer_text,
-                   'Tool finding':status,'Peer comparability':primary['Comparison'] if primary else 'Unavailable',
+                   'Tool finding':status,'Peer benchmark':peer_status,'Historical assessment':history_status,
+                   'Historical finding':history_finding,'Peer comparability':primary['Comparison'] if primary else 'Unavailable',
                    'Investor BEFORE':answer(before,key),
                    'Investor AFTER':answer(after,key) if after else 'Pending'}
         result.append((key,summary,evidence,cohorts,check_row,availability))
     return result
 
 
-def badge(status):
+def badge(status, *, palette_status=None):
     palettes = {'Red':('#fce7e7','#8c2525'),'Amber':('#fff0d6','#81530a'),
                 'Cannot check':('#eef0f3','#455364'),'Reference only':('#e4f0ff','#1e5298'),
                 'No warning':('#f1f5f4','#334b48'),'Review':('#f1f5f4','#334b48')}
-    bg,fg = palettes.get(status.split()[-1] if status.endswith(('Red','Amber')) else status,palettes['Review'])
+    style = palette_status or status
+    bg,fg = palettes.get(style.split()[-1] if style.endswith(('Red','Amber')) else style,palettes['Review'])
     st.markdown(f'<span style="display:inline-block;padding:2px 8px;border-radius:5px;background:{bg};color:{fg}">'
                 f'{escape(status)}</span>',unsafe_allow_html=True)
 
@@ -237,7 +242,11 @@ def supplemental_cash_flow(review, availability):
 
 def show_check_summary(key, finding, *, deal=None, normalised=None):
     summary,_,cohorts,check,available = finding
-    badge(summary['Tool finding'])
+    badge('Peer benchmark · '+summary['Peer benchmark'],palette_status=summary['Peer benchmark'])
+    st.markdown(f"**Historical assessment · {summary['Historical assessment']}**")
+    st.caption(summary['Historical finding'])
+    if summary['Tool finding']!=summary['Peer benchmark']:
+        badge('Workbook finding · '+summary['Tool finding'],palette_status=summary['Tool finding'])
     if summary['Company history'] not in ('—','Unavailable'):
         st.caption('Company history · '+summary['Company history'])
     if summary['Orbis peer comparison']!='No qualifying comparison':
@@ -277,7 +286,24 @@ def show_check_summary(key, finding, *, deal=None, normalised=None):
         st.markdown(f'**Ask the seller** · {question}')
 
 
-def show_check_evidence(review, deal, key, finding, key_prefix, ebitda_review, saved_ebitda=None):
+def show_cost_assessment(metric, review, deal):
+    primary = preferred_cohort(explorer_rows(review,metric),metric)
+    status = primary['Warning'] if primary else 'Cannot check'
+    badge('Peer benchmark · '+status,palette_status=status)
+    if primary:
+        st.caption(f"Primary · {primary['NACE or related group']} · €{primary['Starting revenue band']} · "
+                   f"{primary['Historical period']} · {primary['Accounting basis']} · n={primary['Companies']}")
+        st.caption(primary['Numerical signal'])
+    elif metric=='other_costs':
+        st.caption('Orbis has no comparable other operating expenses field.')
+    else:
+        st.caption('No primary cohort in the required industry scope, period, accounting basis and revenue band.')
+    historical, finding = historical_assessment(metric,review,deal)
+    st.markdown(f'**Historical assessment · {historical}**')
+    st.caption(finding)
+
+
+def show_check_evidence(review, deal, key, finding, key_prefix, ebitda_review, saved_ebitda=None, *, locked=False):
     summary,metrics,cohorts,_,available = finding
     if key=='cash_flow':
         show_cash_reconciliation(review['kpis'][-1])
@@ -327,7 +353,7 @@ def show_check_evidence(review, deal, key, finding, key_prefix, ebitda_review, s
             st.dataframe(annual,hide_index=True,width='stretch')
         if key=='adjusted_ebitda':
             st.caption(deal['adjustments_gap'])
-            ebitda_review = adjusted_details(deal,key_prefix,saved_ebitda)
+            ebitda_review = adjusted_details(deal,key_prefix,saved_ebitda,locked=locked)
         if key=='asking_price':
             price_details(deal,ebitda_review.get('buyer',{}).get('ebitda'))
     return ebitda_review

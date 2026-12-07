@@ -15,7 +15,12 @@ DEAL_GROUPS = (
     ('Asking price','asking_price','Asking price'),
     ('Downside case','downside','Downside case'),
 )
-FIELDS = {key:MEASURES[key] for _,key,_ in GROUPS}
+COST_SUBGROUPS = (
+    ('Materials costs / revenue','materials','Material costs'),
+    ('Other operating expenses / revenue','other_costs','Other operating costs'),
+)
+ASSESSED_GROUPS = (*GROUPS,*COST_SUBGROUPS)
+FIELDS = {key:MEASURES[key] for _,key,_ in ASSESSED_GROUPS}
 FIELDS.update(adjusted_ebitda=('Seller-adjusted EBITDA','€k','high'),
               asking_price=('Asking enterprise value','€k','high'),
               downside=('Downside MOIC','×','low'))

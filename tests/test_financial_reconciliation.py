@@ -105,16 +105,18 @@ def test_saved_after_ranges_do_not_replace_locked_submissions(tmp_path):
     assert store.load_after_ranges('a','c')=={'growth':[2,4]}
     assert store.load('a','c',1)['ranges']=={'growth':[1,2]}
     assert store.load('a','c',2) is None
-    store.submit('a','c',2,{'growth':3},[4]*4,ranges={'growth':[2,4]})
+    store.submit('a','c',2,{'growth':3},ranges={'growth':[2,4]},decisions={'growth':'Revise'})
     assert store.load_after_ranges('a','c')=={}
     assert store.load('a','c',2)['ranges']=={'growth':[2,4]}
 
 def test_formal_and_indicative_cohorts_keep_independent_signals():
     peer = {'Key':'growth','Assumption':'Annual revenue growth','Valid peers':30,
-            'Distribution':{'P75':20.,'P90':25.}}
+            'Distribution':{'P75':20.,'P90':25.},'Period':'2020–2025','Benchmark period':'2020–2025',
+            'Size':'10–50m','Selected revenue bands':'10–50m','Accounting-basis status':'Consolidated',
+            'Comparison basis':'Consolidated'}
     review = {'metrics':[{'Assumption':peer['Assumption'],'Seller plan':18.}],
               'peers':[{**peer,'Accounting comparability':'Formal'},
-                       {**peer,'Accounting comparability':'Indicative',
+                       {**peer,'Accounting comparability':'Indicative','Benchmark period':'2019–2024',
                         'Distribution':{'P75':10.,'P90':15.}}]}
     rows = explorer_rows(review,'growth')
     assert [row['Comparison'] for row in rows]==['Formal','Indicative']
@@ -124,7 +126,7 @@ def test_formal_and_indicative_cohorts_keep_independent_signals():
 
 
 def test_primary_keeps_scope_even_if_sensitivity_signals_red():
-    strict = {'Key':'growth','Period':'2020–2025','Benchmark period':'2020–2025','Size':'10–50m',
+    strict = {'Key':'growth','Valid peers':30,'Period':'2020–2025','Benchmark period':'2020–2025','Size':'10–50m',
               'Selected revenue bands':'10–50m','Accounting-basis status':'Unconsolidated',
               'Comparison basis':'Unconsolidated','Accounting comparability':'Formal'}
     older = {**strict,'Benchmark period':'2019–2024','Accounting comparability':'Indicative'}
