@@ -61,19 +61,25 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     assert any('Investor input' in el.value and 'above the seller' in el.value for el in app.warning)
     next(button for button in app.button if button.label=='Save AFTER assessment').click().run()
     assert store.load(token,digest,2) is None
+    choose_scenario = lambda: next(item for item in app.radio if item.label=='Downside assumptions')
+    choose_scenario().set_value('Keep first scenario').run()
+    next(button for button in app.button if button.label=='Save AFTER assessment').click().run()
+    assert store.load(token,digest,2) is None
+    assert any('first downside scenario is incomplete' in item.value for item in app.warning)
+    choose_scenario().set_value('Unable to assess').run()
     next(box for box in app.checkbox if box.label=='I verified the flagged ranges, units and concern ratings').check()
     next(button for button in app.button if button.label=='Save AFTER assessment').click().run()
-    assert not app.exception
+    assert store.load(token,digest,2) is None
+    assert not any('Was the tool helpful?' in el.value for el in app.markdown)
+
+    next(item for item in app.text_input if item.label.startswith('Why is the downside')).set_value('Exit financing unavailable').run()
+    next(button for button in app.button if button.label=='Save AFTER assessment').click().run()
+    assert not app.exception and store.load(token,digest,3)['disposition']=='Unable to assess'
     after = store.load(token,digest,2)
     assert after['ranges'] == {'growth':[1,2],'margin':[35,42]}
     assert after['feedback'] is None and after['validation']['confirmed']
+    assert after['review']['combined_risks']['risks']
     assert store.load(token,digest,1)['ranges'] == before_ranges
-    assert not any('Was the tool helpful?' in el.value for el in app.markdown)
-
-    next(item for item in app.radio if item.label=='Downside assumptions').set_value('Unable to assess').run()
-    next(item for item in app.text_input if item.label.startswith('Why is the downside')).set_value('Exit financing unavailable')
-    next(button for button in app.button if button.label=='Save downside decision').click().run()
-    assert not app.exception and store.load(token,digest,3)['disposition']=='Unable to assess'
     for question in app.selectbox[-4:]:
         question.set_value(4)
     next(button for button in app.button if button.label=='Save final assessment').click().run()

@@ -47,25 +47,31 @@ class EvaluationStore:
                    (expert,case_id,stage,json.dumps(record,allow_nan=False)))
         db.execute("DELETE FROM stage_drafts WHERE expert=? AND case_id=? AND stage=?",(expert,case_id,stage))
 
+    @staticmethod
+    def _scenario_record(first, disposition, scenario=None, reason=''):
+        if disposition=='Keep':
+            scenario = first.get('downside')
+        elif disposition=='Unable to assess':
+            if not reason.strip():
+                raise ValueError('Explain which scenario inputs are unavailable.')
+            scenario = None
+        elif disposition!='Revise':
+            raise ValueError('Choose Keep, Revise or Unable to assess for the downside scenario.')
+        results = (scenario or {}).get('results',{})
+        if disposition!='Unable to assess' and (
+            results.get('moic') is None or
+            (results.get('gap') or '').startswith(('Missing','Invalid'))
+        ):
+            raise ValueError('Complete the downside inputs or explain why the scenario is unavailable.')
+        return dict(disposition=disposition,downside=scenario,reason=reason.strip())
+
     def submit_scenario(self, expert, case_id, disposition, *, scenario=None, reason=''):
+        """Complete an older assessment that saved financial answers separately."""
         with sqlite3.connect(self.path) as db:
             db.execute("BEGIN IMMEDIATE")
             records = self._records(db,expert,case_id)
             self._require_stage(records,3)
-            if disposition=='Keep':
-                scenario = records[1].get('downside')
-            elif disposition=='Unable to assess':
-                if not reason.strip():
-                    raise ValueError('Explain which scenario inputs are unavailable.')
-                scenario = None
-            elif disposition!='Revise':
-                raise ValueError('Choose Keep, Revise or Unable to assess.')
-            if disposition!='Unable to assess' and (
-                not scenario or scenario['results'].get('moic') is None or
-                (scenario['results'].get('gap') or '').startswith(('Missing','Invalid'))
-            ):
-                raise ValueError('Complete the scenario inputs or record why it is unavailable.')
-            self._insert(db,expert,case_id,3,dict(disposition=disposition,downside=scenario,reason=reason.strip()))
+            self._insert(db,expert,case_id,3,self._scenario_record(records[1],disposition,scenario,reason))
 
     def submit_feedback(self, expert, case_id, feedback):
         if not isinstance(feedback,(list,tuple)) or len(feedback)!=4 or any(type(v) is not int or not 1<=v<=5 for v in feedback):
@@ -104,7 +110,7 @@ class EvaluationStore:
 
     def submit(self, expert: str, case_id: str, stage: int, ratings: dict, feedback=None, *,
                ranges=None, review=None, thresholds=None, downside=None, revision_notes=None, range_notes=None,
-               ebitda_review=None, decisions=None, validation=None):
+               ebitda_review=None, decisions=None, validation=None, scenario_decision=None):
         """Stage 1 is immutable; Stage 2 must cover the same assumptions."""
         if not expert.strip() or not case_id.strip() or type(stage) is not int or stage not in (1,2) or not isinstance(ratings,dict):
             raise ValueError("Expert, case, stage and a ratings mapping are required.")
@@ -112,8 +118,10 @@ class EvaluationStore:
             raise ValueError("Concern ratings must be 1–5 or None (N/A).")
         if feedback is not None:
             raise ValueError('Feedback can only be saved after the separate assessment and scenario stages.')
-        if stage==2 and downside is not None:
-            raise ValueError('Save the final scenario in Stage 3.')
+        if stage==1 and scenario_decision is not None:
+            raise ValueError('Confirm the final downside scenario with AFTER.')
+        if stage==2 and (downside is not None or scenario_decision is None):
+            raise ValueError('Complete the downside decision when submitting AFTER.')
         ranges = {} if ranges is None else ranges
         if not isinstance(ranges, dict) or not ranges.keys() <= ratings.keys():
             raise ValueError("Each optional range must reference a rated assumption.")
@@ -153,9 +161,12 @@ class EvaluationStore:
                     if decisions[key]=='Keep' and (ratings[key]!=first['ratings'][key] or
                         ranges.get(key)!=first.get('ranges',{}).get(key)):
                         raise ValueError('A kept answer must match the locked BEFORE answer.')
+                final_scenario = self._scenario_record(first,**scenario_decision)
                 record['decisions'] = decisions
                 db.execute("DELETE FROM after_range_drafts WHERE expert=? AND case_id=?",(expert,case_id))
             self._insert(db,expert,case_id,stage,record)
+            if stage==2:
+                self._insert(db,expert,case_id,3,final_scenario)
 
     def load(self, expert, case_id, stage):
         with sqlite3.connect(self.path) as db:

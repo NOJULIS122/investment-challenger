@@ -10,6 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from .admin import admin_page, assignments, case_digests
+from .combined_risks import analyse_combined_risks
 from .config import EVALUATION_THRESHOLDS, Thresholds
 from .expert_ui import ASSESSMENT_GUIDE, assessment_table, store
 from .deal_ui import scenario_snapshot_rows
@@ -213,7 +214,7 @@ def render_app():
         st.warning(f'Excel working copy unavailable. {exc}')
     st.divider()
     st.caption('Stage 1 · Independent assessment' if first is None else
-               'Stage 2 · Compare and revise' if second is None else
+               'Stage 2 · Compare, review downside and submit AFTER' if second is None else
                'Assessment complete' if saved_feedback is not None else
                'Stage 3 · Downside scenario' if scenario_stage is None else 'Stage 4 · Final evaluation')
     if first is None:
@@ -221,6 +222,8 @@ def render_app():
     else:
         st.caption('Your original answers are locked. Tool findings appear alongside them.')
     revealed = reveal(case,digest,expert,research,second) if first else None
+    if revealed and 'combined_risks' not in revealed:
+        revealed = {**revealed,'combined_risks':analyse_combined_risks(revealed)}
     review = core_review(revealed) if revealed else None
     if review:
         with st.expander('Workbook checks and annual calculations'):
@@ -250,6 +253,10 @@ def render_app():
                       for metric,check in submission.get('validation',{}).get('checks',{}).items()]
         if validation:
             tables['Input validation'] = records_table(validation)
+        combined = revealed['combined_risks']
+        for title,rows_ in (('Combined financial risks',combined['risks']),('FCFF sensitivities',combined['cash_sensitivities'])):
+            if rows_:
+                tables[title] = records_table(rows_)
         if gaps:
             tables['Data gaps'] = records_table(gaps)
         if review.get('supplied_growth_references'):

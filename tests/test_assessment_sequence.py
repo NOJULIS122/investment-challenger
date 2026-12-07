@@ -23,14 +23,19 @@ def test_feedback_requires_locked_after_and_explicit_downside_disposition(tmp_pa
     changed = {**ratings,'materials':5}
     updated = {**ranges,'materials':[42,46]}
     decisions = {'growth':'Keep','staff':'Keep','materials':'Revise','other_costs':'Keep'}
+    scenario = {'disposition':'Unable to assess','reason':'Exit financing unavailable'}
     with pytest.raises(ValueError):
-        store.submit('x','y',2,changed,ranges=updated,decisions={**decisions,'materials':'Keep'})
-    store.submit('x','y',2,changed,ranges=updated,decisions=decisions)
+        store.submit('x','y',2,changed,ranges=updated,decisions={**decisions,'materials':'Keep'},scenario_decision=scenario)
+    with pytest.raises(ValueError):
+        store.submit('x','y',2,changed,ranges=updated,decisions=decisions)
+    with pytest.raises(ValueError):
+        store.submit('x','y',2,changed,ranges=updated,decisions=decisions,scenario_decision={'disposition':'Keep'})
+    with pytest.raises(ValueError):
+        store.submit('x','y',2,changed,ranges=updated,decisions=decisions,scenario_decision={**scenario,'reason':' '})
+    assert store.load('x','y',2) is None and store.load('x','y',3) is None
     with pytest.raises(ValueError):
         store.submit_feedback('x','y',[5]*4)
-    with pytest.raises(ValueError):
-        store.submit_scenario('x','y','Unable to assess',reason=' ')
-    store.submit_scenario('x','y','Unable to assess',reason='Exit financing unavailable')
+    store.submit('x','y',2,changed,ranges=updated,decisions=decisions,scenario_decision=scenario)
     store.submit_feedback('x','y',[4,5,4,5])
     resumed = EvaluationStore(store.path)
     assert resumed.final_feedback('x','y')==[4,5,4,5]
@@ -59,3 +64,26 @@ def test_historical_margin_is_independent_of_missing_peer_data():
                {'Assumption':'Annual revenue growth','History':7.75,'Seller plan':6.80}]
     assert historical_assessment('margin',{'metrics':metrics,'peers':[]},{})[0]=='Review'
     assert historical_assessment('growth',{'metrics':metrics,'peers':[]},{})[0]=='No historical concern identified'
+
+
+def test_before_validation_contains_no_seller_history_peer_or_rating_comparison():
+    peer = {'Valid peers':30,'Distribution':{'P10':10}}
+    args = ('capex','%',[1,11111],2,5,8,peer)
+    assert assessment_warnings(*args,blind=True)==assessment_warnings(
+        'capex','%',[1,11111],None,None,None,blind=True)
+    assert assessment_warnings('adjusted_ebitda','€k',[1,2],1,3395,None,blind=True)==[]
+    assert any('€k per employee' in item for item in
+               assessment_warnings('productivity','EUR thousand / employee',[25,9000],None,None,None,blind=True))
+    assert assessment_warnings('growth','%',[1,2],2,9.59,3.82,peer,blind=True)==[]
+    assert any('P10' in item for item in assessment_warnings('growth','%',[1,2],2,9.59,3.82,peer))
+
+
+def test_keep_copies_the_locked_scenario_on_after_submission(tmp_path):
+    store = EvaluationStore(tmp_path/'study.sqlite3')
+    initial = {'inputs':{'Annual revenue growth (%)':3},'results':{'moic':1.5}}
+    changed = {'inputs':{'Annual revenue growth (%)':9},'results':{'moic':2.5}}
+    store.submit('x','y',1,{'growth':2},downside=initial)
+    store.submit('x','y',2,{'growth':2},decisions={'growth':'Keep'},
+                 scenario_decision={'disposition':'Keep','scenario':changed})
+    assert store.load('x','y',3)['downside']==initial
+    assert store.load('x','y',1)['downside']==initial

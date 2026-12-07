@@ -105,7 +105,8 @@ def test_saved_after_ranges_do_not_replace_locked_submissions(tmp_path):
     assert store.load_after_ranges('a','c')=={'growth':[2,4]}
     assert store.load('a','c',1)['ranges']=={'growth':[1,2]}
     assert store.load('a','c',2) is None
-    store.submit('a','c',2,{'growth':3},ranges={'growth':[2,4]},decisions={'growth':'Revise'})
+    store.submit('a','c',2,{'growth':3},ranges={'growth':[2,4]},decisions={'growth':'Revise'},
+                 scenario_decision={'disposition':'Unable to assess','reason':'No financing'})
     assert store.load_after_ranges('a','c')=={}
     assert store.load('a','c',2)['ranges']=={'growth':[2,4]}
 
@@ -161,3 +162,39 @@ def test_independent_fcff_reacts_to_every_input(field,change,expected):
     result = year_kpis(case)[-1]
     assert result['Seller FCFF']==3520.
     assert result['FCFF']==pytest.approx(3520+expected)
+
+
+def test_historical_cash_sensitivities_hold_other_inputs_fixed(tmp_path):
+    from investment_challenger.combined_risks import analyse_combined_risks
+    from investment_challenger.config import EVALUATION_THRESHOLDS
+    from investment_challenger.seller_review_ui import calculation_consistency
+    from investment_challenger.workbook_review import analyse
+
+    case = example()
+    # Synthetic full-FCFF inputs supplement the packaged example's simple FCF.
+    for field,value in {'EBIT':4200.,'D&A':750.,'Tax rate':.30,'Change in operating NWC':200.}.items():
+        case.plan.loc[case.plan.index[-1],field] = value
+    final = case.plan.iloc[-1]
+    opening = case.actuals.iloc[-1]
+    analysis = analyse(case,'case',EVALUATION_THRESHOLDS,tmp_path/'no-orbis.json')
+    result = analyse_combined_risks(analysis)
+    baseline = year_kpis(case)[-1]['FCFF']
+    assert baseline is not None
+    assert calculation_consistency({'Seller FCFF':baseline,'FCFF':baseline})=='Passed'
+    assert result['cash_plausibility']['Status']=='Review'
+    assert {'Growth, capacity and CAPEX','Operating costs and EBITDA margin',
+            'Operating assumptions and cash flow'} <= {risk['Relationship'] for risk in result['risks']}
+    sensitivities = {row['Historical sensitivity']:row['Year 5 FCFF (€k)'] for row in result['cash_sensitivities']}
+    additional_capex = opening['CAPEX']/opening['Revenue']*final['Revenue']-final['CAPEX']
+    margin_delta = opening['EBITDA']/opening['Revenue']*final['Revenue']-final['EBITDA']
+    ratio = (opening['Inventory']+opening['Trade receivables']-opening['Trade payables'])/opening['Revenue']
+    extra_trade = ratio*(final['Revenue']-case.plan.iloc[-2]['Revenue'])-final['Change in trade NWC']
+    assert sensitivities == pytest.approx({
+        'Lower EBITDA margin':baseline+margin_delta*(1-final['Tax rate']),
+        'Higher CAPEX':baseline-additional_capex,
+        'Higher working-capital investment':baseline-extra_trade,
+    })
+    analysis['kpis'][-1]['FCFF'] = None
+    incomplete = analyse_combined_risks(analysis)
+    assert incomplete['cash_plausibility']['Status']=='Insufficient information'
+    assert incomplete['cash_sensitivities']==[]

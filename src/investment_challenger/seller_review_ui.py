@@ -5,6 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from .deal_review import valuation_bases
+from .combined_risks import analyse_combined_risks
 from .financial_review import cost_effect, fcff_reconciliation
 from .historical_findings import historical_assessment
 from .deal_ui import adjusted_details, price_details
@@ -94,12 +95,16 @@ def operating_cost_bridge(metrics, cohorts, revenue, *, history_revenue=None):
         if change is not None and change>=0:
             interpretation = 'The plan assumes no reduction in this cost share.'
         elif change is not None and actual_spend is not None and forecast_spend is not None:
-            interpretation = ('Lower cost share with higher absolute spending. Check the assumed operating leverage.'
-                              if forecast_spend>actual_spend else
-                              'Lower cost share with flat or lower spending. Check how the plan achieves the savings.')
+            if forecast_spend>actual_spend:
+                interpretation = 'Spending rises more slowly than revenue.'
+            elif forecast_spend<actual_spend:
+                interpretation = 'Absolute spending falls.'
+            else:
+                interpretation = 'Absolute spending is unchanged.'
         elif change is not None:
             interpretation = 'Lower cost share. Absolute spending cannot be compared.'
         rows.append({'Cost category':label, 'Latest actual (%)':history,'Year 5 forecast (%)':forecast,
+                     'Latest actual spend (€k)':actual_spend,'Year 5 spend (€k)':forecast_spend,
                      'Change (pp)':change,'EBITDA effect at Year 5 revenue (€k)':cost_effect(history,forecast,revenue),
                      'Primary peers':primary['Companies'] if primary else None,
                      'Peer finding':primary['Warning'] if primary else 'Cannot check',
@@ -132,6 +137,7 @@ def seller_findings(review, deal, before, after):
     metrics = {row['Assumption']:row for row in review['metrics']}
     checks = {row['Check'].split(' · ',1)[-1]:row for row in review['checks']}
     final = review['kpis'][-1]
+    combined = review.get('combined_risks') or analyse_combined_risks(review)
     result = []
     for index,(title,key,check) in enumerate((*GROUPS,*DEAL_GROUPS),1):
         keys = METRICS.get(key,())
@@ -152,7 +158,7 @@ def seller_findings(review, deal, before, after):
         if key=='staff' and all(row['Seller plan'] is None for row in evidence):
             status = 'Cannot check'
         if key=='cash_flow':
-            status = fcff_reconciliation(final)['status']
+            status = calculation_consistency(final)
             seller = final.get('Seller FCFF')
             numeric_plan = [display(seller if seller is not None else final.get('Seller simple FCF'),'€k')
                             + (' seller FCFF' if seller is not None else ' seller simple FCF')]
@@ -195,6 +201,13 @@ def seller_findings(review, deal, before, after):
                    'Historical finding':history_finding,'Peer comparability':primary['Comparison'] if primary else 'Unavailable',
                    'Investor BEFORE':answer(before,key),
                    'Investor AFTER':answer(after,key) if after else 'Pending'}
+        if key=='cash_flow':
+            reconciliation = fcff_reconciliation(final)
+            summary['Independent FCFF (€k)'] = reconciliation['independent']
+            summary['FCFF difference (€k)'] = reconciliation['difference']
+            summary['Calculation consistency'] = status
+            summary['Underlying assumption plausibility'] = combined['cash_plausibility']['Status']
+            summary['Cash-flow plausibility finding'] = combined['cash_plausibility']['Finding']
         result.append((key,summary,evidence,cohorts,check_row,availability))
     return result
 
@@ -240,37 +253,44 @@ def supplemental_cash_flow(review, availability):
     return True
 
 
+def calculation_consistency(final):
+    return {'No warning':'Passed','Review':'Difference identified',
+            'Cannot check':'Cannot check'}[fcff_reconciliation(final)['status']]
+
+
+def show_combined_risks(review):
+    st.markdown('**Combined financial risks**')
+    combined = review.get('combined_risks') or analyse_combined_risks(review)
+    if not combined['risks']:
+        st.caption('The available workbook inputs did not trigger a combined review.')
+    for row in combined['risks']:
+        st.markdown(f"**{row['Status']} · {row['Relationship']}**")
+        st.caption(row['Finding']+' '+row['Ask the seller'])
+
+
 def show_check_summary(key, finding, *, deal=None, normalised=None):
     summary,_,cohorts,check,available = finding
-    badge('Peer benchmark · '+summary['Peer benchmark'],palette_status=summary['Peer benchmark'])
-    st.markdown(f"**Historical assessment · {summary['Historical assessment']}**")
-    st.caption(summary['Historical finding'])
-    if summary['Tool finding']!=summary['Peer benchmark']:
-        badge('Workbook finding · '+summary['Tool finding'],palette_status=summary['Tool finding'])
-    if summary['Company history'] not in ('—','Unavailable'):
-        st.caption('Company history · '+summary['Company history'])
-    if summary['Orbis peer comparison']!='No qualifying comparison':
-        st.caption(summary['Orbis peer comparison'])
-    if summary['Peer comparability']!='Unavailable':
-        primary = preferred_cohort(cohorts,key)
-        st.caption('Comparability · '+primary['Comparison']+' · '+primary['Comparison reason'].removeprefix('Reference only. '))
-    if key=='staff':
-        for metric,label in COST_LABELS.items():
-            peers = [row for row in cohorts if row['Metric key']==metric]
-            preferred = preferred_cohort(peers,metric)
-            if preferred:
-                st.caption(f"{label} · {preferred['Warning']} · {preferred['Numerical signal']} "
-                           f"· position {preferred['Percentile position'] or 'unavailable'} · n={preferred['Companies']}")
-            else:
-                st.caption(f'{label} · Cannot check with a primary Orbis cohort')
+    if key=='cash_flow':
+        st.markdown(f"**Calculation consistency · {summary['Calculation consistency']}**")
+        if summary['FCFF difference (€k)'] is not None:
+            st.caption(f"Independent FCFF {display(summary['Independent FCFF (€k)'],'€k')} · "
+                       f"difference {display(summary['FCFF difference (€k)'],'€k')}")
+        st.markdown(f"**Underlying assumption plausibility · {summary['Underlying assumption plausibility']}**")
+        st.caption(summary['Cash-flow plausibility finding'])
+    else:
+        badge('Peer benchmark · '+summary['Peer benchmark'],palette_status=summary['Peer benchmark'])
+        st.markdown(f"**Historical assessment · {summary['Historical assessment']}**")
+        st.caption(summary['Historical finding'])
+        if summary['Tool finding']!=summary['Peer benchmark']:
+            badge('Workbook finding · '+summary['Tool finding'],palette_status=summary['Tool finding'])
+        if summary['Orbis peer comparison']!='No qualifying comparison':
+            st.caption(summary['Orbis peer comparison'])
     if cohorts and not preferred_cohort(cohorts,key):
         st.caption('No qualifying primary cohort in the target period, revenue band and accounting scope. Open the sensitivity comparisons for reference.')
     if summary['Tool finding']=='Cannot check' and (gap:=available.get('Gap')):
         st.caption(gap)
     elif key in ('nwc','margin') and check.get('Explanation'):
         st.caption(check['Explanation'])
-    elif key=='cash_flow':
-        st.caption('See the visible Year 5 reconciliation for the independent calculation and difference.')
     elif key=='downside' and summary['Tool finding']=='Cannot check':
         st.caption('The workbook lacks a complete seller downside case. Use the investor inputs to calculate scenario returns.')
     elif key=='asking_price' and deal is not None:
@@ -279,45 +299,59 @@ def show_check_summary(key, finding, *, deal=None, normalised=None):
         st.caption(f"{main['Denominator']} · {display(main['EBITDA (€k)'],'€k')}")
         if deal['reference_gap']:
             st.caption(deal['reference_gap'])
-    else:
-        st.caption(FORMULAS[key])
     question = check.get('Question for the seller') or DEAL_QUESTIONS.get(key)
     if question:
         st.markdown(f'**Ask the seller** · {question}')
 
 
 def show_cost_assessment(metric, review, deal):
-    primary = preferred_cohort(explorer_rows(review,metric),metric)
+    cohorts = explorer_rows(review,metric)
+    primary = preferred_cohort(cohorts,metric)
+    alternative = next((row for row in cohorts if row['Metric key']==metric),None)
+    group = primary or alternative
     status = primary['Warning'] if primary else 'Cannot check'
     badge('Peer benchmark · '+status,palette_status=status)
-    if primary:
-        st.caption(f"Primary · {primary['NACE or related group']} · €{primary['Starting revenue band']} · "
-                   f"{primary['Historical period']} · {primary['Accounting basis']} · n={primary['Companies']}")
-        st.caption(primary['Numerical signal'])
+    if group:
+        label = 'Primary' if primary else 'Indicative reference'
+        st.caption(f"{label} · {group['Warning']} · {group['Numerical signal']} · n={group['Companies']}")
     elif metric=='other_costs':
         st.caption('Orbis has no comparable other operating expenses field.')
-    else:
-        st.caption('No primary cohort in the required industry scope, period, accounting basis and revenue band.')
     historical, finding = historical_assessment(metric,review,deal)
     st.markdown(f'**Historical assessment · {historical}**')
     st.caption(finding)
+    final = review['kpis'][-1]
+    actual = next(row for row in reversed(review['kpis']) if row['Period']=='Actual')
+    measures = [row for row in review['metrics'] if row['Assumption'] in
+                {PEER_MEASURES[cost][0] for cost in COST_LABELS}]
+    costs = operating_cost_bridge(measures,cohorts,final['Revenue'],history_revenue=actual['Revenue'])
+    cost = next(row for row in costs if row['Cost category']==COST_LABELS[metric])
+    effect = cost['EBITDA effect at Year 5 revenue (€k)']
+    if effect is not None:
+        st.caption(f"Year 5 EBITDA effect · {display(effect,'€k')}. {cost['Cost interpretation']}")
 
 
 def show_check_evidence(review, deal, key, finding, key_prefix, ebitda_review, saved_ebitda=None, *, locked=False):
     summary,metrics,cohorts,_,available = finding
     if key=='cash_flow':
-        show_cash_reconciliation(review['kpis'][-1])
+        with st.expander('Year 5 FCFF reconciliation and sensitivities'):
+            show_cash_reconciliation(review['kpis'][-1])
+            combined = review.get('combined_risks') or analyse_combined_risks(review)
+            if combined['cash_sensitivities']:
+                st.caption('Historical sensitivities change one assumption at a time and hold other inputs fixed.')
+                st.dataframe(combined['cash_sensitivities'],hide_index=True,width='stretch')
     if key=='staff':
         revenue = review['kpis'][-1].get('Revenue')
         history_revenue = next((row.get('Revenue') for row in reversed(review['kpis']) if row['Period']=='Actual'),None)
         costs = operating_cost_bridge(metrics,cohorts,revenue,history_revenue=history_revenue)
-        st.dataframe(costs,hide_index=True,width='stretch')
+        with st.expander('Operating-cost bridge'):
+            st.dataframe(costs,hide_index=True,width='stretch')
+            st.caption('The bridge holds Year 5 revenue fixed. Check documented automation, spare capacity, purchasing gains or economies of scale.')
         effects = [row['EBITDA effect at Year 5 revenue (€k)'] for row in costs]
         if all(value is not None for value in effects):
-            st.caption(f'Combined EBITDA effect at Year 5 revenue · {display(sum(effects),"€k")}.')
+            st.markdown(f'**Combined EBITDA effect at Year 5 revenue · {display(sum(effects)/1000,"€m")}**')
         else:
             st.caption('The combined effect requires comparable historical and forecast ratios for all three categories.')
-        st.caption('The bridge holds Year 5 revenue fixed. Cost reductions can reflect real savings, but need evidence.')
+        st.caption('Ask the seller what documented operating changes support the forecast cost ratios.')
     show_metric_peers(review,key,label='View peers' if available.get('Scored',True)
                       else 'View peers · '+summary['Check'].split(' · ',1)[1])
     if key=='downside':

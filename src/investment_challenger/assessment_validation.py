@@ -37,7 +37,7 @@ def range_warnings(unit,bounds,rating,seller,history,peer=None,*,seller_risk='hi
     for direction,endpoint,sign in (('below',upper,1),('above',lower,-1)):
         floor = 3 if unit=='%' else .5 if unit=='×' else .01
         divergent = [(label,value) for label,value in references
-                     if sign*(value-endpoint)>=max(floor,abs(value)*.5)]
+                     if sign*(value-endpoint)>=max(floor,abs(value)*(.25 if unit=='%' else .5))]
         if divergent:
             points = ' and '.join(f'{label} ({value_label(value)})' for label,value in divergent)
             warnings.append(f'Your entire range is materially {direction} the {points}.')
@@ -57,8 +57,10 @@ def range_warnings(unit,bounds,rating,seller,history,peer=None,*,seller_risk='hi
                 warnings.append(f'Your entire range is {direction} {percentile} ({value_label(cutoff)}) for the {basis} '
                                 f'(n={peer["Valid peers"]}).')
                 break
-    if rating==1 and seller_differs:
-        warnings.append('Verify your concern rating of 1 given the difference from the seller figure.')
+    if rating in (1,2) and seller_differs:
+        warnings.append(f'Verify your concern rating of {rating} given the difference from the seller figure.')
+    if seller_differs and warnings and not any('unit or decimal error' in message for message in warnings):
+        warnings.append('A deliberately conservative range can be kept after confirmation.')
     return warnings
 
 
@@ -68,7 +70,7 @@ PERCENTAGE_REVIEW = {
 }
 
 
-def assessment_warnings(metric, unit, bounds, rating, seller, history, peer=None, *, seller_risk='high'):
+def assessment_warnings(metric, unit, bounds, rating, seller, history, peer=None, *, seller_risk='high', blind=False):
     """Screen endpoints as well as range positions. All findings here are advisory."""
     lower,upper = bounds
     warnings = []
@@ -78,13 +80,21 @@ def assessment_warnings(metric, unit, bounds, rating, seller, history, peer=None
             warnings.append(f'An endpoint is outside the {minimum:g}% to {maximum:g}% review band. Verify the percentage and decimal place.')
         if upper-lower>width:
             warnings.append(f'The range spans {upper-lower:,.1f} percentage points. Check whether both endpoints are intentional.')
-    else:
+    elif metric=='productivity':
+        if upper>5000 or upper-lower>1000:
+            warnings.append('Verify the endpoints in €k per employee. An endpoint exceeds 5,000 or the range spans more than 1,000.')
+    elif unit.startswith(('€','EUR')):
+        spread = {'asking_price':50,'adjusted_ebitda':30}.get(metric,100)
+        if lower*upper>=0 and lower and upper and max(abs(lower),abs(upper))>=spread*min(abs(lower),abs(upper)):
+            warnings.append(f'The endpoints differ by a factor of at least {spread}. Verify both amounts in {unit}.')
+    if not blind and metric not in PERCENTAGE_REVIEW:
         scale = max((abs(value) for value in (seller,history) if value is not None and isfinite(value)),default=0)
         if scale and upper-lower>1.5*scale:
             warnings.append(f'The range is wider than 150% of the largest available reference. Verify the endpoints and {unit} units.')
         if scale and max(abs(lower),abs(upper))>=10*scale:
             warnings.append(f'An endpoint is at least ten times the reference scale. Check the units ({unit}) and decimal place.')
-    warnings.extend(range_warnings(unit,bounds,rating,seller,history,peer,seller_risk=seller_risk))
+    if not blind:
+        warnings.extend(range_warnings(unit,bounds,rating,seller,history,peer,seller_risk=seller_risk))
     return warnings
 
 
