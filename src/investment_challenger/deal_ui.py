@@ -24,7 +24,7 @@ def amount(value, suffix=' €k'):
     return 'Unavailable' if value is None else f'{value:,.2f}{suffix}'
 
 
-def show_bridge(bridge, key, saved=None):
+def show_bridge(bridge, key, saved=None, *, seller=False):
     st.write(f"Reported EBITDA {amount(bridge['reported'])} · Recalculated bridge {amount(bridge['calculated'])} "
              f"· Workbook total {amount(bridge['total'])}")
     if bridge['gap']:
@@ -32,14 +32,21 @@ def show_bridge(bridge, key, saved=None):
     if not bridge['items']:
         return {'ebitda':reviewed_ebitda(bridge,{}),'lines':[]}
     table = pd.DataFrame(bridge['items'])
+    table['Workbook explanation'] = table['Workbook explanation'].replace('','Not provided')
+    if seller:
+        amounts = table['Amount (€k)']
+        if amounts.notna().all():
+            st.caption(f'Seller add-backs {amount(amounts[amounts>0].sum())} · signed net adjustments {amount(amounts.sum())}.')
     lines = (saved or {}).get('lines',[])
-    table['Decision'] = [lines[i]['Decision'] if i<len(lines) else REVIEW_DECISIONS[0] for i in table.index]
+    table['Decision'] = [lines[i]['Decision'] if i<len(lines) and lines[i]['Decision'] in REVIEW_DECISIONS
+                         else REVIEW_DECISIONS[0] for i in table.index]
     table['Supporting evidence'] = [lines[i]['Supporting evidence'] if i<len(lines) else '' for i in table.index]
     if saved is None:
-        st.caption('Review signed adjustments individually. Record a document or other evidence to accept a line.')
+        st.caption('Enter supporting evidence to accept a line. An acceptance with no evidence remains unverified.')
         table = st.data_editor(table,hide_index=True,width='stretch',key=key,
                                disabled=list(bridge['items'][0]),
-                               column_config={'Decision':st.column_config.SelectboxColumn(options=REVIEW_DECISIONS)})
+                               column_config={'Decision':st.column_config.SelectboxColumn(options=REVIEW_DECISIONS),
+                                              'Workbook explanation':st.column_config.TextColumn('Seller explanation' if seller else 'Workbook explanation')})
     else:
         st.dataframe(table,hide_index=True,width='stretch')
     decisions,lines = {},[]
@@ -49,7 +56,7 @@ def show_bridge(bridge, key, saved=None):
         decision = row['Decision'] if isinstance(row['Decision'],str) else REVIEW_DECISIONS[0]
         if decision==REVIEW_DECISIONS[2] or (decision==REVIEW_DECISIONS[1] and evidence):
             decisions[int(i)] = decision
-        lines.append({'Decision':decision,'Supporting evidence':evidence})
+        lines.append({'Decision':decisions.get(int(i),REVIEW_DECISIONS[0]),'Supporting evidence':evidence})
     result = reviewed_ebitda(bridge,decisions)
     totals = adjustment_totals(bridge,decisions)
     st.dataframe(totals,hide_index=True,width='stretch')
@@ -65,7 +72,7 @@ def adjusted_details(deal,key,saved=None):
         review = {}
         for role,tab in zip(('seller','buyer'),st.tabs(['Seller adjustments','Buyer normalisation'])):
             with tab:
-                review[role] = show_bridge(deal[role],key+'-'+role,(saved or {}).get(role))
+                review[role] = show_bridge(deal[role],key+'-'+role,(saved or {}).get(role),seller=role=='seller')
     return review
 
 
@@ -78,6 +85,8 @@ def price_details(deal,normalised):
         main = bases[-1]
         st.write(f"**Main valuation · {amount(main['EV / EBITDA (×)'],'×')}** using "
                  f"{main['Denominator']} of {amount(main['EBITDA (€k)'])}.")
+        st.caption('The buyer basis incorporates recurring replacement and operating costs to estimate maintainable earnings. '
+                   'The workbook figure is indicative until the buyer reviews the supporting evidence.')
         price = (deal['price'] if normalised is None else
                  asking_price(deal['ev'],normalised,references,deal['reference_gap']))
         if price['gap']:
@@ -93,7 +102,9 @@ def price_details(deal,normalised):
 
 def scenario_inputs(case,key,initial=None):
     st.caption('Five-year hold · 9 in a €m field means €9,000,000.')
-    defaults = initial['inputs'] if initial is not None else five_year_defaults(case)
+    defaults = initial['inputs'] if initial is not None else {
+        label:value for label,value in five_year_defaults(case).items() if label not in tuple(FIVE_YEAR_INPUTS)[:2]
+    }
     prior = (initial or {}).get('financing',{})
     inputs = {}
 
@@ -223,6 +234,14 @@ def scenario_sensitivity(case, inputs, *, financing=None):
     st.dataframe(rows,hide_index=True,width='stretch')
 
 
+def assessment_range(submission, metric):
+    if submission is None:
+        return 'Not submitted'
+    if (bounds:=submission.get('ranges',{}).get(metric)) is None:
+        return 'Range not provided'
+    return f'{bounds[0]:g}% to {bounds[1]:g}%'
+
+
 def scenario_evidence(review, before, after):
     """Show comparable growth and margin evidence without changing investor inputs."""
     st.markdown('**Downside comparison**')
@@ -234,7 +253,7 @@ def scenario_evidence(review, before, after):
         ('EBITDA margin','Year 5 EBITDA margin','Year 5 EBITDA margin (%)','margin'),
     )
     comparisons, peer_rows, references = [], [], []
-    for metric, assumption, input_label, key in series:
+    for metric, assumption, _, key in series:
         values = metrics.get(assumption,{})
         history,seller = values.get('History'),values.get('Seller plan')
         period = ''
@@ -243,17 +262,14 @@ def scenario_evidence(review, before, after):
         horizon = ''
         if forecast:
             horizon = f'{historical[-1]}–{forecast[-1]}' if key=='growth' and historical else str(forecast[-1])
-        initial = before['inputs'].get(input_label) if before else None
-        revised = after['inputs'].get(input_label) if after else None
         comparisons.append({
             'Assumption':metric,
             'Target history (%)':history,
             'Historical period':period,
             'Seller forecast (%)':seller,
             'Forecast period':horizon,
-            'Investor BEFORE (%)':initial,
-            'Investor AFTER (%)':revised,
-            'AFTER minus seller (pp)':revised-seller if revised is not None and seller is not None else None,
+            'Investor BEFORE range':assessment_range(before,key),
+            'Investor AFTER range':assessment_range(after,key),
         })
         cohorts = [row for row in explorer_rows(review,key) if row['Metric']==assumption]
         for cohort in cohorts:
@@ -261,15 +277,10 @@ def scenario_evidence(review, before, after):
                 'Assumption':metric,'Group':cohort['NACE or related group'],
                 'Revenue band':cohort['Starting revenue band'],'Accounting basis':cohort['Accounting basis'],
                 'Period':cohort['Historical period'],'Companies':cohort['Companies'],
-                'Comparability':cohort['Comparison'],'Source':cohort['Source'],
+                'Role':cohort['Role'],'Comparability':cohort['Comparison'],'Source':cohort['Source'],
                 'Median (%)':cohort['P50'],'P75 (%)':cohort['P75'],'P90 (%)':cohort['P90'],
             })
-        median_groups = [row for row in cohorts if row['P50'] is not None]
-        selected = min(median_groups,key=lambda row: (
-            row['Comparison']!='Formal',
-            row['Fallback level']=='Indicative prior-period reference',
-            row['Level'] or 4,
-        ),default=None)
+        selected = next((row for row in cohorts if row['Role']=='Primary' and row['P50'] is not None),None)
         median = selected['P50'] if selected else None
         candidates = [value for value in (history,median) if value is not None]
         sources = []
@@ -281,18 +292,23 @@ def scenario_evidence(review, before, after):
                            f"n={selected['Companies']})")
         references.append({'Assumption':metric,'Conservative reference (%)':min(candidates,default=None),
                            'Evidence':' and '.join(sources) or 'No reliable history or peer median'})
-    st.caption('Source for seller and target figures is the uploaded workbook. Growth is nominal annual '
-               'CAGR. Historical margin is the latest actual and forecast margin is Year 5.')
+    st.caption('BEFORE and AFTER are the ranges in your submitted assessment. Growth is nominal annual CAGR. '
+               'Historical margin is the latest actual and forecast margin is Year 5.')
     st.dataframe(comparisons,hide_index=True,width='stretch')
     if peer_rows:
-        st.dataframe(peer_rows,hide_index=True,width='stretch')
+        primary = [row for row in peer_rows if row['Role']=='Primary']
+        sensitivity = [row for row in peer_rows if row['Role']=='Sensitivity']
+        if primary:
+            st.dataframe(primary,hide_index=True,width='stretch')
+        if sensitivity:
+            with st.expander('Supplementary downside peer sensitivity'):
+                st.dataframe(sensitivity,hide_index=True,width='stretch')
     available = {row['Assumption'] for row in peer_rows}
     for metric, *_ in series:
         if metric not in available:
             st.caption(f'{metric} · No qualifying Orbis peer group available.')
-    st.caption('Conservative reference uses the lower of target history and the selected peer median. '
-               'When only one is available, it uses that figure. Formal matches take priority, and '
-               'indicative cohorts are labelled. These are reference points. Your inputs control the calculation.')
+    st.caption('The reference uses the lower of target history and the primary peer median. '
+               'When only one is available, it uses that figure. Your scenario inputs control the calculation.')
     st.dataframe(references,hide_index=True,width='stretch')
 
 
@@ -315,7 +331,7 @@ def scenario_mapping():
                      hide_index=True,width='stretch')
 
 
-def scenario_snapshot_rows(before,after):
+def scenario_snapshot_rows(before,after, *, show_status=False, after_submitted=False):
     """Summarize saved scenario inputs and results for comparison and export."""
     metrics = {'Year 5 revenue (€m)':('exit_revenue',.001),'Year 5 EBITDA (€m)':('exit_ebitda',.001),
                'Exit enterprise value (€m)':('exit_ev',.001),'Exit equity proceeds (€m)':('exit_equity',.001),
@@ -325,6 +341,7 @@ def scenario_snapshot_rows(before,after):
     entry = {ENTRY_VALUE:'entry_ev',ENTRY_FEES:'fees',ENTRY_DEBT:'acquisition_debt'}
     for label in (*FIVE_YEAR_INPUTS,*entry,*OPTIONAL_SCENARIO_INPUTS,*metrics):
         row = {'Item':label}
+        numbers = {}
         for stage,snapshot in (('Investor BEFORE',before),('Investor AFTER',after)):
             value = None
             if snapshot:
@@ -336,8 +353,10 @@ def scenario_snapshot_rows(before,after):
                     value = (snapshot['results'].get('acquisition_bridge') or {}).get(entry[label])
                 else:
                     value = snapshot['inputs'].get(label)
-            row[stage] = value
-        left,right = row['Investor BEFORE'],row['Investor AFTER']
-        row['Change (AFTER − BEFORE)'] = right-left if left is not None and right is not None else None
+            numbers[stage] = value
+            row[stage] = ('Not submitted' if show_status and stage=='Investor AFTER' and not after_submitted else
+                          ('Not provided' if value is None else f'{value:,.2f}') if show_status else value)
+        left,right = numbers['Investor BEFORE'],numbers['Investor AFTER']
+        row['Change (AFTER − BEFORE)'] = right-left if isinstance(left,(int,float)) and isinstance(right,(int,float)) else None
         rows.append(row)
     return rows

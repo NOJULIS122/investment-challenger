@@ -14,7 +14,7 @@ from .deal_ui import (
 )
 from .evaluation import EvaluationStore
 from .financial_review import FIVE_YEAR_INPUTS, five_year_defaults
-from .peer_explorer import selected_cohorts
+from .peer_explorer import primary_peer_record, selected_cohorts
 from .text import WORKFLOW as W
 from .seller_review_ui import result_legend, seller_findings, show_check_summary, show_check_evidence
 from .workbook_review import assessment_inputs, financial_metrics, numeric
@@ -56,7 +56,7 @@ def comparison_rows(case, before, review, after=None):
             check = checks.get(CHECKS[key],{})
             diagnostics = [r for r in review['peers'] if r['Key']==key]
             peers = [r for r in diagnostics if (r.get('Valid peers') or 0) >= 30]
-            peer = next((r for r in peers if r['Status']!='Review'),peers[0] if peers else {})
+            peer = primary_peer_record(peers) or {}
             cuts = ', '.join(f'{k}: {display(v,unit)}' for k,v in peer.items()
                              if k.startswith('P') and k[1:].isdigit() and v is not None)
             history = metrics.get(FIELDS[key][0],{}).get('History')
@@ -80,6 +80,8 @@ def comparison_rows(case, before, review, after=None):
                 level = benchmark_severity(metrics.get(label,{}).get('Seller plan'),peer,review.get('thresholds',{}),tail)
                 basis = 'Formal' if peer.get('Accounting comparability')=='Formal' else 'Indicative'
                 status = f'{basis} {level}' if level in ('Red','Amber') else level
+            elif key in ('growth','margin','staff'):
+                status = 'Cannot check'
             if status == 'No percentile warning':
                 status = 'No warning'
             note = peer.get('Reason') or ' '.join(dict.fromkeys(r['Reason'] for r in diagnostics))
@@ -392,9 +394,10 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                                                         key,ebitda_review,(second or {}).get('ebitda_review'))
                     if metric_key=='downside':
                         with st.expander('Downside assumptions and benchmarks'):
-                            scenario_evidence(peer_review,initial_scenario,scenario)
+                            scenario_evidence(peer_review,first,second)
                             if initial_scenario or scenario:
-                                st.dataframe(scenario_snapshot_rows(initial_scenario,scenario),
+                                st.dataframe(scenario_snapshot_rows(initial_scenario,(second or {}).get('downside'),
+                                                                         show_status=True,after_submitted=second is not None),
                                              hide_index=True,width='stretch')
                         scenario_details(case,scenario)
         gaps = [item for key,item in availability.items() if item['Gap']

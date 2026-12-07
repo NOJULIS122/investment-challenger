@@ -1,4 +1,6 @@
 """Decision-focused summary of the checks supported by the workbook."""
+from .financial_review import fcff_reconciliation
+
 def key_findings(review):
     metrics = {r['Assumption']:r for r in review['metrics']}
     checks = {r['Check'].split(' · ',1)[-1]:r for r in review['checks']}
@@ -48,7 +50,7 @@ def key_findings(review):
     if cash.get('Data availability')=='Like-for-like FCFF available':
         final = review['kpis'][-1]
         delta = final.get('FCFF difference')
-        if delta is not None and abs(delta)>1e-6:
+        if fcff_reconciliation(final)['status']=='Review':
             add('Working capital and cash flow','Cash flow',f"Seller FCFF of €{final['Seller FCFF']:,.2f}k.",
                 f"Independent FCFF is €{final['FCFF']:,.2f}k, a difference of €{delta:,.2f}k.",
                 'The difference changes how much cash the business is expected to generate.','Cash flow')

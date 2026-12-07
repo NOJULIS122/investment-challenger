@@ -7,7 +7,7 @@ from .financial_review import clean, downside, profile_amount
 
 SHEET = 'EBITDA adjustments'
 REFERENCES = 'Valuation references'
-REVIEW_DECISIONS = ('Evidence needed','Accept with evidence','Exclude')
+REVIEW_DECISIONS = ('Unverified','Accept with evidence','Exclude')
 REFERENCE_COLUMNS = ('Source','Date','Type','Company or transaction','EV / normalised EBITDA',
                      'EBITDA period','Comparability notes','Comparable')
 REPORTED = 'Reported EBITDA'

@@ -59,6 +59,24 @@ def clean(value):
     return float(value) if value is not None and isfinite(value) else None
 
 
+def fcff_reconciliation(final):
+    """Compare like-for-like cash flow and separate rounding from a material gap."""
+    seller,independent = final.get('Seller FCFF'),final.get('FCFF')
+    difference = independent-seller if seller is not None and independent is not None else None
+    percentage = 100*difference/abs(seller) if difference is not None and seller else None
+    threshold = max(1.,abs(seller)*.01) if difference is not None else None
+    status = ('Cannot check' if difference is None else 'Review' if abs(difference)>threshold else 'No warning')
+    return {'seller':seller,'independent':independent,'difference':difference,'percentage':percentage,
+            'threshold':threshold,'status':status}
+
+
+def cost_effect(history, forecast, revenue):
+    """Isolate a cost-ratio movement on the same Year 5 revenue base."""
+    if history is None or forecast is None or revenue is None or revenue<=0:
+        return None
+    return (history-forecast)*revenue/100
+
+
 def profile_amount(case, label):
     try:
         return clean(float(case.source.profile.get(label)))
@@ -276,7 +294,7 @@ def detailed_checks(case, actual, planned, peers, kpis, *, working_capital_revie
                     + (f'Comparable FCFF difference: {display(diff)}. ' if diff is not None else '')
                     + 'Seller simple FCF uses the seller’s tax and trade NWC assumptions. The proxy uses operating tax and trade NWC. Amounts are EUR thousands.',
                     'Can you supply comparable seller FCFF and the full operating working-capital movements?',
-                    status='Cannot check' if independent is None and proxy is None else 'Review'))
+                    status=fcff_reconciliation(kpis[-1])['status']))
     if diff is not None:
         rows[-1]['Data availability'] = 'Like-for-like FCFF available'
     return rows

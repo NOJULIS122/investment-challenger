@@ -43,7 +43,12 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     assert any('Investor input' in el.value and 'below the seller' in el.value for el in growth_row.warning)
     growth = next(panel for panel in growth_row.expander if panel.label == 'View peers (62)')
     named = [element.value for element in growth.dataframe if 'Company name' in element.value]
-    assert {len(table) for table in named} >= {62, 59}
+    assert {len(table) for table in named} == {62}
+    supplementary = next(panel for panel in growth_row.expander if panel.label=='Supplementary peer companies')
+    assert {len(element.value) for element in supplementary.dataframe if 'Company name' in element.value} == {59}
+    comparison = next(element.value for element in rows['downside'].dataframe if 'Investor BEFORE range' in element.value)
+    assert comparison['Investor BEFORE range'].tolist() == ['1% to 2%', '17% to 20%']
+    assert comparison['Investor AFTER range'].tolist() == ['Not submitted', 'Not submitted']
     assert all({'Closest to', 'Benchmark observation', 'Revenue (€k) 2024'} <= set(table) for table in named)
     assert all(table['Closest to'].str.len().gt(0).all() for table in named)
     assert all(table['Revenue (€k) 2024'].notna().all() for table in named)
@@ -65,3 +70,7 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     assert after['ratings'] == before_ratings
     assert after['feedback'] == [4]*4
     assert 'range_notes' not in after and 'revision_notes' not in after
+
+    comparison = next(element.value for element in app.dataframe if 'Investor BEFORE range' in element.value)
+    assert comparison['Investor BEFORE range'].tolist() == ['1% to 2%', '17% to 20%']
+    assert comparison['Investor AFTER range'].tolist() == ['1% to 2%', '35% to 42%']

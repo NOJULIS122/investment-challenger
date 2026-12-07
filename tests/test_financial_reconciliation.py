@@ -7,7 +7,8 @@ from investment_challenger.deal_review import REVIEW_DECISIONS, adjustment_total
 from investment_challenger.evaluation import EvaluationStore
 from investment_challenger.financial_review import ENTRY_DEBT, ENTRY_FEES, ENTRY_VALUE, SPONSOR_EQUITY, acquisition_bridge, five_year_downside
 from investment_challenger.investor_workbook import read_investor_workbook
-from investment_challenger.peer_explorer import explorer_rows
+from investment_challenger.peer_explorer import explorer_rows, primary_peer_record
+from investment_challenger.financial_review import cost_effect, fcff_reconciliation
 
 ROOT = Path(__file__).parents[1]
 
@@ -94,3 +95,23 @@ def test_formal_and_indicative_cohorts_keep_independent_signals():
     assert [row['Warning'] for row in rows]==['No warning','Indicative Red']
     assert rows[-1]['Numerical signal']=='Above P90 (18.00% vs 15.00%)'
     assert [row['Percentile position'] for row in rows]==['Below P75','Above P90']
+
+
+def test_primary_keeps_scope_even_if_sensitivity_signals_red():
+    strict = {'Key':'growth','Period':'2020–2025','Benchmark period':'2020–2025','Size':'10–50m',
+              'Selected revenue bands':'10–50m','Accounting-basis status':'Unconsolidated',
+              'Comparison basis':'Unconsolidated','Accounting comparability':'Formal'}
+    older = {**strict,'Benchmark period':'2019–2024','Accounting comparability':'Indicative'}
+    wider = {**strict,'Selected revenue bands':'2–200m'}
+    assert primary_peer_record([older,wider,strict]) is strict
+    assert primary_peer_record([older,wider]) is None
+
+
+def test_fcff_materiality_and_fixed_revenue_cost_effect():
+    assert fcff_reconciliation({'Seller FCFF':4722.2,'FCFF':4722.2})['status']=='No warning'
+    assert fcff_reconciliation({'Seller FCFF':4722.2,'FCFF':4710.})['status']=='No warning'
+    assert fcff_reconciliation({'Seller FCFF':4722.2,'FCFF':4600.})['status']=='Review'
+    assert fcff_reconciliation({'Seller FCFF':0,'FCFF':10.})['percentage'] is None
+    assert fcff_reconciliation({'Seller FCFF':4722.2,'FCFF':None})['status']=='Cannot check'
+    assert cost_effect(20.,18.,45_000.)==pytest.approx(900.)
+    assert cost_effect(20.,None,45_000.) is None

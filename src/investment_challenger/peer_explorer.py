@@ -36,6 +36,21 @@ def selected_cohorts(review, metric=None):
             yield peer
 
 
+def primary_peer_record(records):
+    """Select by comparability and catalog order, independently of the seller result."""
+    eligible = []
+    for peer in records:
+        period, band = peer.get('Period'),peer.get('Size')
+        target_basis = peer.get('Accounting-basis status')
+        if (peer.get('Period match')=='Previous five-year window'
+                or (period and peer.get('Benchmark period')!=period)
+                or (band and peer.get('Selected revenue bands')!=band)
+                or (target_basis in ('Consolidated','Unconsolidated') and peer.get('Comparison basis')!=target_basis)):
+            continue
+        eligible.append(peer)
+    return min(eligible,key=lambda peer:peer.get('Accounting comparability')!='Formal',default=None)
+
+
 def percentile_position(value, cuts):
     if value is None:
         return ''
@@ -54,7 +69,11 @@ def percentile_position(value, cuts):
 def explorer_rows(review, metric=None):
     rows = []
     seller = {row['Assumption']:row.get('Seller plan') for row in review.get('metrics',[])}
-    for peer in selected_cohorts(review,metric):
+    candidates = list(selected_cohorts(review,metric))
+    primary = {key:primary_peer_record(peer for peer in candidates if peer['Key']==key)
+               for key in dict.fromkeys(peer['Key'] for peer in candidates)}
+    for peer in candidates:
+        is_primary = peer is primary[peer['Key']]
         cuts = {
             p:float(v) for p,v in re.findall(r'(P\d+):\s*(-?\d+(?:\.\d+)?)',
                                              peer.get('Standard percentiles',''))
@@ -64,7 +83,7 @@ def explorer_rows(review, metric=None):
         value = seller.get(peer['Assumption'])
         thresholds = review.get('thresholds',{})
         severity = benchmark_severity(value,peer,thresholds,tail)
-        basis = 'Formal' if peer.get('Accounting comparability')=='Formal' else 'Indicative'
+        basis = 'Formal' if is_primary and peer.get('Accounting comparability')=='Formal' else 'Indicative'
         rows.append({
             'Metric key':peer['Key'],'Metric':peer['Assumption'],'NACE or related group':peer.get('Group'),
             'Industry':peer.get('Industry description'),
@@ -72,7 +91,7 @@ def explorer_rows(review, metric=None):
             'Historical period':peer.get('Benchmark period') or peer.get('Period'),
             'Accounting basis':peer.get('Comparison basis'),
             'Price basis':'Real' if peer['Key']=='real_growth' else 'Nominal',
-            'Comparison':basis,'Severity':severity,
+            'Role':'Primary' if is_primary else 'Sensitivity','Comparison':basis,'Severity':severity,
             'Warning':f'{basis} {severity}' if severity in ('Red','Amber') else severity,
             'Numerical signal':numerical_signal(value,peer,thresholds,tail,unit),
             'Percentile position':percentile_position(value,cuts),
@@ -90,20 +109,27 @@ def explorer_rows(review, metric=None):
 def show_metric_peers(review, metric, *, label='View peers'):
     """Keep the Stage 2 peer entry point visible even without a distribution."""
     cohorts = explorer_rows(review,metric)
-    if cohorts:
-        with st.expander(f"{label} ({cohorts[0]['Companies']})"):
-            show_peer_distribution(cohorts,selected_cohorts(review,metric))
-        return
-    with st.expander(label):
-        if metric in DEAL_PEER_NOTES:
-            st.caption(DEAL_PEER_NOTES[metric])
-            return
-        st.caption('No qualifying peer benchmark for this check.')
-        related = RELATED_METRICS.get(metric,(metric,))
-        reasons = dict.fromkeys(peer['Reason'] for peer in review.get('peers',[])
-                                if peer['Key'] in related and peer.get('Reason'))
-        for reason in reasons:
-            st.caption(reason)
+    pairs = list(zip(cohorts,selected_cohorts(review,metric)))
+    primary = [(row,peer) for row,peer in pairs if row['Role']=='Primary']
+    alternatives = [(row,peer) for row,peer in pairs if row['Role']=='Sensitivity']
+    if primary:
+        focus = next((row for row,_ in primary if row['Metric key']==metric),primary[0][0])
+        with st.expander(f"{label} ({focus['Companies']})"):
+            show_peer_distribution(*zip(*primary))
+    else:
+        with st.expander(label):
+            if metric in DEAL_PEER_NOTES:
+                st.caption(DEAL_PEER_NOTES[metric])
+            else:
+                st.caption('No qualifying primary peer benchmark for this check.')
+                related = RELATED_METRICS.get(metric,(metric,))
+                reasons = dict.fromkeys(peer['Reason'] for peer in review.get('peers',[])
+                                        if peer['Key'] in related and peer.get('Reason') and not peer.get('Valid peers'))
+                for reason in reasons:
+                    st.caption(reason)
+    if alternatives:
+        with st.expander('Supplementary peer companies'):
+            show_peer_distribution(*zip(*alternatives))
 
 
 @st.cache_resource(max_entries=1,show_spinner=False)
@@ -158,7 +184,7 @@ def show_peer_distribution(candidates, peers):
                 st.caption(peer['Reason'])
             if candidate['Numerical signal']:
                 st.write(f"**{candidate['Warning']}** · {candidate['Numerical signal']}")
-            st.caption('Comparability · '+candidate['Comparison'])
+            st.caption(f"{candidate['Role']} cohort · Comparability · {candidate['Comparison']}")
             cuts = [f'{p} {candidate[p]:.2f}' for p in ('P10','P25','P50','P75','P90') if candidate[p] is not None]
             st.caption(' · '.join(cuts))
             try:
