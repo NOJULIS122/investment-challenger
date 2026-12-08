@@ -65,7 +65,7 @@ def range_warnings(unit,bounds,rating,seller,history,peer=None,*,seller_risk='hi
 
 
 PERCENTAGE_REVIEW = {
-    'growth':(-80,100,30),'margin':(-100,100,35),'staff':(0,100,40),
+    'growth':(-80,100,30),'margin':(-100,100,20),'staff':(0,100,40),
     'materials':(0,100,45),'other_costs':(0,100,35),'capex':(0,100,30),'nwc':(-100,100,50),
 }
 
@@ -89,8 +89,8 @@ def assessment_warnings(metric, unit, bounds, rating, seller, history, peer=None
             warnings.append(f'The endpoints differ by a factor of at least {spread}. Verify both amounts in {unit}.')
     if not blind and metric not in PERCENTAGE_REVIEW:
         scale = max((abs(value) for value in (seller,history) if value is not None and isfinite(value)),default=0)
-        if scale and upper-lower>1.5*scale:
-            warnings.append(f'The range is wider than 150% of the largest available reference. Verify the endpoints and {unit} units.')
+        if scale and upper-lower>.6*scale:
+            warnings.append(f'The range is wider than 60% of the largest available reference. Verify the endpoints and {unit} units.')
         if scale and max(abs(lower),abs(upper))>=10*scale:
             warnings.append(f'An endpoint is at least ten times the reference scale. Check the units ({unit}) and decimal place.')
     if not blind:

@@ -177,7 +177,6 @@ def deal_assessment_rows(deal, first, second):
     return rows,flags
 
 
-@st.fragment
 def assessment_table(case, expert, digest, db, first, review, second, deal=None, *,
                      peer_review=None, scenario_stage=None, feedback=None):
     availability = {**assessment_inputs(case),**(review or {}).get('assessment_availability',{})}
@@ -275,7 +274,8 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 bounds.append(st.number_input(name,value=None,key=field,format='%.3f',
                                               help=f'Realistic {name.lower()} in {unit}'))
         options = ('Keep original',*RATING) if first else tuple(RATING)
-        prior = draft.get('entered_ratings',{}).get(metric,'Keep original' if first else None)
+        prior = draft.get('entered_ratings',{}).get(metric,
+                    (str(first_ratings[metric]) if first_ratings.get(metric) is not None else 'N/A') if first else None)
         with concern, st.container(key=widget+'-rating-field'):
             selection = st.selectbox('Concern rating', options,index=options.index(prior) if prior in options else None,
                                      placeholder='1–5 or N/A',key=widget+'-concern')
@@ -436,9 +436,12 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                                                         locked=second is not None)
                     if metric_key=='downside':
                         with st.expander('Downside assumptions and benchmarks'):
-                            scenario_evidence(peer_review,first,second)
+                            draft_after = {'ranges':ranges,'ratings':ratings} if stage==2 else second
+                            if stage==2:
+                                st.caption('AFTER ranges shown below are a draft until submitted.')
+                            scenario_evidence(peer_review,first,draft_after)
                             if initial_scenario or scenario:
-                                st.dataframe(scenario_snapshot_rows(initial_scenario,saved_scenario,
+                                st.dataframe(scenario_snapshot_rows(initial_scenario,scenario if stage==2 else saved_scenario,
                                                                          show_status=True,after_submitted=scenario_stage is not None or feedback is not None),
                                              hide_index=True,width='stretch')
                         scenario_details(case,scenario)

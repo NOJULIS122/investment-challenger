@@ -87,3 +87,9 @@ def test_keep_copies_the_locked_scenario_on_after_submission(tmp_path):
                  scenario_decision={'disposition':'Keep','scenario':changed})
     assert store.load('x','y',3)['downside']==initial
     assert store.load('x','y',1)['downside']==initial
+
+
+def test_margin_width_validation_remains_neutral_before_submission():
+    warnings = assessment_warnings('margin','%',[1,22],1,19.3,15.29,blind=True)
+    assert any('spans' in warning for warning in warnings)
+    assert all('seller' not in warning and 'peer' not in warning for warning in warnings)

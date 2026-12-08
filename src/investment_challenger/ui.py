@@ -136,7 +136,9 @@ def details(review):
                              'Cash released (€)':None if change is None else max(-change,0)*1000})
         st.dataframe(balances,hide_index=True,width='stretch')
     with st.expander('Annual calculations and workbook validation'):
-        st.dataframe(review['kpis'],hide_index=True,width='stretch')
+        annual = pd.DataFrame(review['kpis']).dropna(axis=1,how='all')
+        st.caption('Historical trade NWC changes use consecutive balance sheets. Operating NWC is shown separately where supplied.')
+        st.dataframe(annual,hide_index=True,width='stretch')
         for message in review['findings']:
             if not message.startswith(('Review capacity.','Review working capital.','Cannot check')):
                 st.caption(message)

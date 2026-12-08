@@ -263,9 +263,18 @@ def show_combined_risks(review):
     combined = review.get('combined_risks') or analyse_combined_risks(review)
     if not combined['risks']:
         st.caption('The available workbook inputs did not trigger a combined review.')
-    for row in combined['risks']:
-        st.markdown(f"**{row['Status']} · {row['Relationship']}**")
-        st.caption(row['Finding']+' '+row['Ask the seller'])
+    categories = {
+        'Growth and operational capacity': ('Growth, capacity and CAPEX','Productivity and personnel expenses'),
+        'Profitability and operating costs': ('Operating costs and EBITDA margin',),
+        'Cash generation and working capital': ('Growth and working capital','Operating assumptions and cash flow'),
+    }
+    for title, relationships in categories.items():
+        findings = [row for row in combined['risks'] if row['Relationship'] in relationships]
+        if findings:
+            st.markdown(f'**Review · {title}**')
+            for row in findings:
+                st.caption(row['Finding']+' '+row['Ask the seller'])
+
 
 
 def show_check_summary(key, finding, *, deal=None, normalised=None):
@@ -277,6 +286,10 @@ def show_check_summary(key, finding, *, deal=None, normalised=None):
                        f"difference {display(summary['FCFF difference (€k)'],'€k')}")
         st.markdown(f"**Underlying assumption plausibility · {summary['Underlying assumption plausibility']}**")
         st.caption(summary['Cash-flow plausibility finding'])
+    elif key in ('adjusted_ebitda','asking_price','downside'):
+        badge(summary['Tool finding'])
+        if key=='adjusted_ebitda':
+            st.caption(summary['Historical finding'])
     else:
         badge('Peer benchmark · '+summary['Peer benchmark'],palette_status=summary['Peer benchmark'])
         st.markdown(f"**Historical assessment · {summary['Historical assessment']}**")
@@ -286,7 +299,13 @@ def show_check_summary(key, finding, *, deal=None, normalised=None):
         if summary['Orbis peer comparison']!='No qualifying comparison':
             st.caption(summary['Orbis peer comparison'])
     if cohorts and not preferred_cohort(cohorts,key):
-        st.caption('No qualifying primary cohort in the target period, revenue band and accounting scope. Open the sensitivity comparisons for reference.')
+        alternative = next((row for row in cohorts if row['Metric key']==key),None)
+        if alternative:
+            st.caption(f"Primary benchmark unavailable. {alternative['Warning']} · "
+                       f"median {display(alternative['P50'])} · P75 {display(alternative['P75'])} · "
+                       f"P90 {display(alternative['P90'])} · {alternative['Historical period']} · "
+                       f"{alternative['Accounting basis']} · n={alternative['Companies']}.")
+
     if summary['Tool finding']=='Cannot check' and (gap:=available.get('Gap')):
         st.caption(gap)
     elif key in ('nwc','margin') and check.get('Explanation'):

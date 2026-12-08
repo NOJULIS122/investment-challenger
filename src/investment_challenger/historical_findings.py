@@ -70,8 +70,10 @@ def historical_assessment(metric, review, deal):
         margin = metrics.get(MEASURES['margin'][0],{}).get('History')
         assumed_growth = scenario.get('Downside revenue growth (%)')
         assumed_margin = scenario.get('Downside EBITDA margin (%)')
-        if None in (growth,margin,assumed_growth,assumed_margin):
-            return unavailable,'The seller downturn assumptions and historical growth and margin are needed for a historical comparison.'
+        if None in (growth,margin):
+            return unavailable,'Comparable historical growth and EBITDA margin are required.'
+        if None in (assumed_growth,assumed_margin):
+            return unavailable,f'Historical revenue growth is {growth:.2f}% and EBITDA margin is {margin:.2f}%. Downside scenario growth and margin are needed for comparison.'
         if assumed_growth-growth>=3 or assumed_margin-margin>=3:
             return 'Review','The seller downside still assumes materially higher growth or margin than history.'
         return quiet,'The seller downside shows no material acceleration over historical growth or margin.'

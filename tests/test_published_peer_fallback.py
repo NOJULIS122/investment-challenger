@@ -46,7 +46,8 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     assert any('Indicative Amber' in el.value for el in supplementary.markdown)
     comparison = next(element.value for element in rows['downside'].dataframe if 'Investor BEFORE range' in element.value)
     assert comparison['Investor BEFORE range'].tolist() == ['1% to 2%', '17% to 20%']
-    assert comparison['Investor AFTER range'].tolist() == ['Not submitted', 'Not submitted']
+    assert comparison['Investor AFTER range'].tolist() == ['1% to 2%', '17% to 20%']
+    assert any('AFTER ranges shown below are a draft' in item.value for item in app.caption)
     assert all({'Closest to', 'Benchmark observation', 'Revenue (€k) 2024'} <= set(table) for table in named)
     assert all(table['Closest to'].str.len().gt(0).all() for table in named)
     assert all(table['Revenue (€k) 2024'].notna().all() for table in named)
