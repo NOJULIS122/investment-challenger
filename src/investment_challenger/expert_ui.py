@@ -268,17 +268,23 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
         bounds = []
         for index,(column,name) in enumerate(((left,'Min'),(right,'Max'))):
             field = f'{widget}-{"minimum" if index==0 else "maximum"}'
-            if field not in st.session_state and editable_range[index] is not None:
-                st.session_state[field] = float(editable_range[index])
+            memory = field+'-draft'
+            if field not in st.session_state:
+                default = st.session_state.get(memory,editable_range[index])
+                if default is not None:
+                    st.session_state[field] = float(default)
             with column, st.container(key=f'{widget}-{name.lower()}-field'):
                 bounds.append(st.number_input(name,value=None,key=field,format='%.3f',
                                               help=f'Realistic {name.lower()} in {unit}'))
+            st.session_state[memory] = bounds[-1]
         options = ('Keep original',*RATING) if first else tuple(RATING)
         prior = draft.get('entered_ratings',{}).get(metric,
                     (str(first_ratings[metric]) if first_ratings.get(metric) is not None else 'N/A') if first else None)
+        prior = st.session_state.get(widget+'-rating-draft',prior)
         with concern, st.container(key=widget+'-rating-field'):
             selection = st.selectbox('Concern rating', options,index=options.index(prior) if prior in options else None,
                                      placeholder='1–5 or N/A',key=widget+'-concern')
+        st.session_state[widget+'-rating-draft'] = selection
         entered_bounds[metric],entered_ratings[metric] = bounds,selection
         if selection is None:
             missing_controls.append(widget+'-rating-field')

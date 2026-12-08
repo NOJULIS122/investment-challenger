@@ -17,8 +17,8 @@ from .deal_review import deal_check_rows, deal_results
 MEASURES = {
     'growth': ('Annual revenue growth', '%', 'high'),
     'margin': ('Year 5 EBITDA margin', '%', 'high'),
-    'staff': ('Year 5 staff costs / revenue', '%', 'low'),
-    'materials': ('Year 5 material costs / revenue', '%', 'low'),
+    'staff': ('Year 5 staff costs / revenue', '%', 'high'),
+    'materials': ('Year 5 material costs / revenue', '%', 'high'),
     'other_costs': ('Year 5 other operating costs / revenue', '%', 'low'),
     'productivity': ('Year 5 revenue per employee', 'EUR thousand / employee', 'high'),
     'capex': ('Year 5 CAPEX / revenue', '%', 'low'),

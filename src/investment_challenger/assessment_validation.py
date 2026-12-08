@@ -93,6 +93,11 @@ def assessment_warnings(metric, unit, bounds, rating, seller, history, peer=None
             warnings.append(f'The range is wider than 60% of the largest available reference. Verify the endpoints and {unit} units.')
         if scale and max(abs(lower),abs(upper))>=10*scale:
             warnings.append(f'An endpoint is at least ten times the reference scale. Check the units ({unit}) and decimal place.')
+    if unit=='€k' or unit=='EUR thousand':
+        scaled = (lower*1000,upper*1000)
+        if seller is not None and seller>0 and lower>0 and scaled[0]+scaled[1]>=seller*1.3 and scaled[0]+scaled[1]<=seller*3 and upper<seller/100:
+            warnings.append(f'Possible 1,000× unit error. Did you intend €{scaled[0]:,.2f}–{scaled[1]:,.2f}k '
+                            f'instead of €{lower:,.2f}–{upper:,.2f}k?')
     if not blind:
         warnings.extend(range_warnings(unit,bounds,rating,seller,history,peer,seller_risk=seller_risk))
     return warnings

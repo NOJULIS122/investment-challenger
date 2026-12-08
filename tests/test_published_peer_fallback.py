@@ -35,7 +35,7 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
             if '-row-' in block.proto.id}
     assert len(rows) == 12
     growth_row = rows['growth']
-    assert any('Peer benchmark · Cannot check' in el.value for el in growth_row.markdown)
+    assert any('Primary benchmark unavailable. Indicative Amber' in el.value for el in growth_row.caption)
     assert any('Historical assessment' in el.value for el in growth_row.markdown)
     assert any('Ask the seller' in el.value for el in growth_row.markdown)
     assert any('Cannot check' in el.value for el in rows['productivity'].markdown)

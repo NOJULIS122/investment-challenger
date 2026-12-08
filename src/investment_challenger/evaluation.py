@@ -202,7 +202,9 @@ def compare_submissions(first, second, planted=(), *, final_feedback=None):
             continue
         peer = peers.get(key,{})
         status = peer.get('Status','Cannot check')
-        low = key in ('staff','materials','other_costs','capex','capex_depreciation','nwc')
+        low = key in ('other_costs','capex','capex_depreciation','nwc')
+        if key in ('staff','materials') and 'P25' in peer and 'P75' not in peer:
+            low = True  # Preserve the threshold used by earlier saved assessments.
         for cutoff, flagged in ((25 if low else 75,status in ('Amber','Red')),
                                 (10 if low else 90,status=='Red')):
             boundary = peer.get(f'P{cutoff}')

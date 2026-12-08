@@ -279,6 +279,7 @@ def show_combined_risks(review):
 
 def show_check_summary(key, finding, *, deal=None, normalised=None):
     summary,_,cohorts,check,available = finding
+    alternative = next((row for row in cohorts if row['Metric key']==key),None)
     if key=='cash_flow':
         st.markdown(f"**Calculation consistency · {summary['Calculation consistency']}**")
         if summary['FCFF difference (€k)'] is not None:
@@ -288,10 +289,11 @@ def show_check_summary(key, finding, *, deal=None, normalised=None):
         st.caption(summary['Cash-flow plausibility finding'])
     elif key in ('adjusted_ebitda','asking_price','downside'):
         badge(summary['Tool finding'])
-        if key=='adjusted_ebitda':
+        if key in ('adjusted_ebitda','downside'):
             st.caption(summary['Historical finding'])
     else:
-        badge('Peer benchmark · '+summary['Peer benchmark'],palette_status=summary['Peer benchmark'])
+        if not alternative or preferred_cohort(cohorts,key):
+            badge('Peer benchmark · '+summary['Peer benchmark'],palette_status=summary['Peer benchmark'])
         st.markdown(f"**Historical assessment · {summary['Historical assessment']}**")
         st.caption(summary['Historical finding'])
         if summary['Tool finding']!=summary['Peer benchmark']:
@@ -299,12 +301,12 @@ def show_check_summary(key, finding, *, deal=None, normalised=None):
         if summary['Orbis peer comparison']!='No qualifying comparison':
             st.caption(summary['Orbis peer comparison'])
     if cohorts and not preferred_cohort(cohorts,key):
-        alternative = next((row for row in cohorts if row['Metric key']==key),None)
         if alternative:
             st.caption(f"Primary benchmark unavailable. {alternative['Warning']} · "
                        f"median {display(alternative['P50'])} · P75 {display(alternative['P75'])} · "
                        f"P90 {display(alternative['P90'])} · {alternative['Historical period']} · "
                        f"{alternative['Accounting basis']} · n={alternative['Companies']}.")
+            st.caption(alternative['Comparison reason'])
 
     if summary['Tool finding']=='Cannot check' and (gap:=available.get('Gap')):
         st.caption(gap)
@@ -329,7 +331,8 @@ def show_cost_assessment(metric, review, deal):
     alternative = next((row for row in cohorts if row['Metric key']==metric),None)
     group = primary or alternative
     status = primary['Warning'] if primary else 'Cannot check'
-    badge('Peer benchmark · '+status,palette_status=status)
+    if primary or not group:
+        badge('Peer benchmark · '+status,palette_status=status)
     if group:
         label = 'Primary' if primary else 'Indicative reference'
         st.caption(f"{label} · {group['Warning']} · {group['Numerical signal']} · n={group['Companies']}")

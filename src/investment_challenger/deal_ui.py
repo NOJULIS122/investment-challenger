@@ -119,9 +119,14 @@ def scenario_inputs(case,key,initial=None):
 
     def field(label, default, suffix):
         widget = f'{key}-{suffix}'
-        if widget not in st.session_state and default is not None:
-            st.session_state[widget] = float(default)
-        return st.number_input(label,value=None,format='%.3f',help=SCENARIO_HELP.get(label),key=widget)
+        memory = widget+'-draft'
+        if widget not in st.session_state:
+            remembered = st.session_state.get(memory,default)
+            if remembered is not None:
+                st.session_state[widget] = float(remembered)
+        value = st.number_input(label,value=None,format='%.3f',help=SCENARIO_HELP.get(label),key=widget)
+        st.session_state[memory] = value
+        return value
 
     for index,label in enumerate(tuple(FIVE_YEAR_INPUTS)[:3]):
         inputs[label] = field(label,defaults.get(label),f'five-year-input-{index}')
@@ -152,6 +157,10 @@ def scenario_inputs(case,key,initial=None):
         st.caption('Enter zero explicitly for any exit debt, cash or annual distribution you expect to be zero.')
         for index,label in enumerate(OPTIONAL_SCENARIO_INPUTS):
             inputs[label] = field(label,defaults.get(label),f'five-year-optional-{index}')
+    entry_ev = financing[ENTRY_VALUE]
+    if raw_ev and entry_ev is not None and .5*raw_ev<=entry_ev<=2*raw_ev:
+        st.warning(f'Possible 1,000× unit error. The workbook asking EV is €{raw_ev/1000:,.2f}m. '
+                   'Verify the entry EV in millions.')
     result = five_year_downside(case,inputs,financing=financing)
     inputs[SPONSOR_EQUITY] = result['acquisition_bridge']['sponsor_equity']
     return {'inputs':inputs,'financing':financing,'results':result}

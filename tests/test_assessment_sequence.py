@@ -93,3 +93,30 @@ def test_margin_width_validation_remains_neutral_before_submission():
     warnings = assessment_warnings('margin','%',[1,22],1,19.3,15.29,blind=True)
     assert any('spans' in warning for warning in warnings)
     assert all('seller' not in warning and 'peer' not in warning for warning in warnings)
+
+
+@pytest.mark.parametrize('metric,unit,bounds,seller,expected',[
+    ('cash_flow','EUR thousand',(4,5),4722.20,'€4,000.00–5,000.00k'),
+    ('adjusted_ebitda','€k',(2,3),2476,'€2,000.00–3,000.00k'),
+    ('asking_price','€k',(20,21),20000,'€20,000.00–21,000.00k'),
+])
+def test_thousandfold_input_warning_keeps_original_values(metric,unit,bounds,seller,expected):
+    warnings = assessment_warnings(metric,unit,bounds,3,seller,None,blind=True)
+    assert len(warnings)==1 and expected in warnings[0]
+    assert not range_error(metric,*bounds)
+
+
+@pytest.mark.parametrize('metric,tail',[
+    ('growth','high'),('real_growth','high'),('margin','high'),('margin_change','high'),
+    ('staff','high'),('materials','high'),('other_costs','low'),('productivity','high'),
+    ('capex','low'),('capex_depreciation','low'),('nwc','low'),
+])
+def test_metric_percentile_direction(metric,tail):
+    from investment_challenger.benchmarks import benchmark_severity
+    from investment_challenger.workbook_review import PEER_MEASURES
+
+    direction = PEER_MEASURES[metric][2]
+    assert direction==tail
+    peer = {'Distribution':{'P10':10,'P25':25,'P75':75,'P90':90}}
+    assert benchmark_severity(95 if tail=='high' else 5,peer,{},direction)=='Red'
+    assert benchmark_severity(5 if tail=='high' else 95,peer,{},direction)=='No warning'

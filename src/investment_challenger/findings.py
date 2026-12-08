@@ -13,7 +13,7 @@ def key_findings(review):
     for key,section,title,check,why in (
         ('growth','Revenue growth','Growth','Revenue growth','A faster growth plan depends on customer demand and capacity.'),
         ('margin','Profitability','EBITDA margin','EBITDA margin','The forecast margin affects projected earnings and valuation.'),
-        ('staff','Profitability','Staff costs','Staff costs','A lower staff cost share can make planned margins look more attainable.'),
+        ('staff','Profitability','Staff costs','Staff costs','A higher staff cost share can constrain margins.'),
     ):
         for peer in review['peers']:
             if peer['Key']!=key or not peer.get('Valid peers'):
@@ -25,13 +25,13 @@ def key_findings(review):
             possible = [int(k[1:]) for k,v in peer.items() if k.startswith('P') and k[1:].isdigit() and v is not None]
             if not possible:
                 continue
-            cutoff = (min(possible) if status=='Red' else max(possible)) if key=='staff' else (
-                max(possible) if status=='Red' else min(possible))
+            low_tail = key=='staff' and max(possible)<=50
+            cutoff = min(possible) if (status=='Red')==low_tail else max(possible)
             label = 'indicative reference' if peer['Status']=='Review' else 'matched cohort'
             if peer.get('Benchmark period'):
                 label += f" ({peer['Benchmark period']})"
             add(section,title,f'{value:.2f}%',
-                f"{'Below' if key=='staff' else 'Above'} P{cutoff} of {peer[f'P{cutoff}']:.2f}% in the {label}.",
+                f"{'Below' if low_tail else 'Above'} P{cutoff} of {peer[f'P{cutoff}']:.2f}% in the {label}.",
                 why,check)
             break
 
