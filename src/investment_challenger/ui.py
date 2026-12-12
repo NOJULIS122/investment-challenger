@@ -175,8 +175,6 @@ def render_app():
     if assigned is not None:
         allowed = case_digests(assigned)
         progress = ' · '.join(f'Case {label}: '+('Complete' if db.final_feedback(expert,key) is not None else
-                            'Stage 4 · Feedback' if db.load(expert,key,3) else
-                            'Stage 3 · Downside' if db.load(expert,key,2) else
                             'Stage 2 · AFTER' if db.load(expert,key,1) else 'Stage 1 · BEFORE')
                             for key,label in allowed.items())
         st.caption(progress)
@@ -192,7 +190,7 @@ def render_app():
         st.error(f'Workbook import failed. {exc}')
         return
     first,second = [db.load(expert,digest,stage) for stage in (1,2)]
-    scenario_stage = db.load(expert,digest,3)
+    scenario_stage = (second or {}).get('scenario_decision') or db.load(expert,digest,3)
     saved_feedback = db.final_feedback(expert,digest)
     if first:
         st.caption(f'{file.name} · {len(case.source.rows)} worksheets imported')
@@ -216,9 +214,8 @@ def render_app():
         st.warning(f'Excel working copy unavailable. {exc}')
     st.divider()
     st.caption('Stage 1 · Independent assessment' if first is None else
-               'Stage 2 · Compare, review downside and submit AFTER' if second is None else
                'Assessment complete' if saved_feedback is not None else
-               'Stage 3 · Downside scenario' if scenario_stage is None else 'Stage 4 · Final evaluation')
+               'Stage 2 · Compare, review downside and submit AFTER')
     if first is None:
         st.write('Assess the seller’s assumptions first. Confirm your answers to reveal the comparison in this table.')
     else:

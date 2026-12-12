@@ -219,7 +219,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
     elif stage in (1,2):
         st.caption('Concern ratings run from 1 (no concern) to 5 (very serious). Use N/A if you cannot assess an assumption. Ranges are optional.')
     if stage==2 and st.button('Keep all first answers',key=key+'-keep-all'):
-        for metric in (first_ratings.keys() & lookup.keys())-{'downside'}:
+        for metric in first_ratings.keys() & lookup.keys():
             st.session_state[f'{key}-{metric}-choice'] = 'Keep first answer'
 
     def check_range(metric,bounds,rating):
@@ -245,10 +245,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
         widget = f'{key}-{metric}'
         saved = first_ranges.get(metric)
         if stage==2:
-            if metric=='downside':
-                st.caption('Confirm your downside decision below before saving AFTER.')
-                return
-            options = ('Keep first answer','Revise answer') if availability[metric]['Scored'] else ('Keep first answer',)
+            options = ('Keep first answer','Revise answer')
             prior = draft.get('decisions',{}).get(metric)
             choice = st.radio(f'Answer for {label}',options,index=options.index(prior) if prior in options else None,
                               horizontal=True,key=widget+'-choice',label_visibility='collapsed')
@@ -260,9 +257,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 check_range(metric,saved,ratings[metric])
                 return
         if not availability[metric]['Scored']:
-            ratings[metric] = None
-            st.caption('N/A · Required workbook information is unavailable.')
-            return
+            st.caption('Choose N/A if the available information is insufficient.')
         editable_range = draft.get('entered_bounds',{}).get(metric,saved or [None,None])
         left,right,concern = st.columns([1,1,1.4],gap='small')
         bounds = []
@@ -395,10 +390,9 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
                 st.write(inline_findings[metric_key][0]['Seller assumption'] if first and not is_cost else row['Seller plan'])
         if first:
             with columns[2]:
+                st.write(row['Investor BEFORE'])
                 if is_downside:
                     scenario_assumptions(initial_scenario)
-                else:
-                    st.write(row['Investor BEFORE'])
             with columns[3]:
                 if is_cost:
                     show_cost_assessment(metric_key,peer_review,deal)
@@ -427,10 +421,8 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
             with st.container(key=f'{key}-row-{metric_key}',gap='small'):
                 normalised = ebitda_review.get('buyer',{}).get('ebitda')
                 row_title = f'{number:02d} · {title}'
-                if metric_key=='staff':
-                    row_title += ' · Staff costs / revenue'
-                    if first and not all(metric in first_ratings for _,metric,_ in COST_SUBGROUPS):
-                        st.caption('The earlier submission lacks separate operating-cost answers. Its original answers remain locked.')
+                if metric_key=='staff' and first and not all(metric in first_ratings for _,metric,_ in COST_SUBGROUPS):
+                    st.caption('The earlier submission lacks separate operating-cost answers. Its original answers remain locked.')
                 render_metric(metric_key,row_title,st.columns(widths,gap='small'),normalised)
                 if metric_key=='staff':
                     for cost_title,cost_key,_ in COST_SUBGROUPS:
@@ -467,7 +459,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
             return rows
 
         ratings_feedback = []
-        if stage==4:
+        if stage!=1:
             st.markdown('**Was the tool helpful?** · 1 strongly disagree to 5 strongly agree')
             defaults = draft.get('feedback',[None]*4)
             for i,label in enumerate(W['feedback']):
@@ -481,8 +473,7 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
             confirmed = st.checkbox('I verified the flagged ranges, units and concern ratings',
                                     key=f'{key}-confirm-{confirmation}')
         option = st.form_submit_button if stage==1 else st.button
-        submit = option({1:'Confirm independent assessment',2:'Save AFTER assessment',3:'Save downside decision',
-                         4:'Save final assessment'}[stage],type='primary')
+        submit = option('Confirm independent assessment' if stage==1 else 'Save AFTER assessment',type='primary')
         draft_button = option('Save progress')
         if draft_button:
             try:
@@ -509,22 +500,20 @@ def assessment_table(case, expert, digest, db, first, review, second, deal=None,
             else:
                 try:
                     if stage in (1,2):
-                        if stage==2:
-                            decisions.pop('downside',None)
                         snapshot = {**review,'assessment_availability':availability} if stage==2 else None
                         choice = {'Keep first scenario':'Keep','Revise scenario':'Revise'}.get(disposition,disposition)
                         scenario_decision = dict(disposition=choice,scenario=scenario,reason=reason) if stage==2 else None
-                        db.submit(expert,digest,stage,ratings,ranges=ranges,review=snapshot,
+                        db.submit(expert,digest,stage,ratings,feedback=ratings_feedback if stage==2 else None,
+                                  ranges=ranges,review=snapshot,
                                   thresholds=review['thresholds'] if review else None,
                                   downside=scenario if stage==1 else None,
                                   ebitda_review=ebitda_review if stage==2 else None,decisions=decisions,
                                   scenario_decision=scenario_decision,
                                   validation={'confirmed':True,'checks':validation} if validation else None)
-                    elif stage==3:
-                        choice = {'Keep first scenario':'Keep','Revise scenario':'Revise'}.get(disposition,disposition)
-                        db.submit_scenario(expert,digest,choice,scenario=scenario,reason=reason)
                     else:
-                        db.submit_feedback(expert,digest,ratings_feedback)
+                        choice = {'Keep first scenario':'Keep','Revise scenario':'Revise'}.get(disposition,disposition)
+                        db.finish_legacy_after(expert,digest,ratings_feedback,
+                                               dict(disposition=choice,scenario=scenario,reason=reason))
                 except ValueError as error:
                     st.error(str(error))
                 else:

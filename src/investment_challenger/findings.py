@@ -13,7 +13,7 @@ def key_findings(review):
     for key,section,title,check,why in (
         ('growth','Revenue growth','Growth','Revenue growth','A faster growth plan depends on customer demand and capacity.'),
         ('margin','Profitability','EBITDA margin','EBITDA margin','The forecast margin affects projected earnings and valuation.'),
-        ('staff','Profitability','Staff costs','Staff costs','A higher staff cost share can constrain margins.'),
+        ('staff','Profitability','Staff costs','Staff costs','The staff cost assumption affects forecast margins and needs supporting evidence.'),
     ):
         for peer in review['peers']:
             if peer['Key']!=key or not peer.get('Valid peers'):

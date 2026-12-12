@@ -15,36 +15,30 @@ def test_feedback_requires_locked_after_and_explicit_downside_disposition(tmp_pa
     store.submit('x','y',1,ratings,ranges=ranges)
     assert store.load_draft('x','y',1)=={}
     with pytest.raises(ValueError):
-        store.submit_feedback('x','y',[5]*4)
-    with pytest.raises(ValueError):
         store.submit('x','y',2,ratings,[5]*4,ranges=ranges)
-    with pytest.raises(ValueError):
-        store.submit_scenario('x','y','Unable to assess',reason='No financing')
     changed = {**ratings,'materials':5}
     updated = {**ranges,'materials':[42,46]}
-    decisions = {'growth':'Keep','staff':'Keep','materials':'Revise','other_costs':'Keep'}
+    decisions = {'growth':'Keep','staff':'Keep','materials':'Revise','other_costs':'Keep','downside':'Keep'}
     scenario = {'disposition':'Unable to assess','reason':'Exit financing unavailable'}
     with pytest.raises(ValueError):
-        store.submit('x','y',2,changed,ranges=updated,decisions={**decisions,'materials':'Keep'},scenario_decision=scenario)
+        store.submit('x','y',2,changed,feedback=[4,5,4,5],ranges=updated,decisions={**decisions,'materials':'Keep'},scenario_decision=scenario)
     with pytest.raises(ValueError):
-        store.submit('x','y',2,changed,ranges=updated,decisions=decisions)
+        store.submit('x','y',2,changed,feedback=[4,5,4,5],ranges=updated,decisions=decisions)
     with pytest.raises(ValueError):
-        store.submit('x','y',2,changed,ranges=updated,decisions=decisions,scenario_decision={'disposition':'Keep'})
+        store.submit('x','y',2,changed,feedback=[4,5,4,5],ranges=updated,decisions=decisions,scenario_decision={'disposition':'Keep'})
     with pytest.raises(ValueError):
-        store.submit('x','y',2,changed,ranges=updated,decisions=decisions,scenario_decision={**scenario,'reason':' '})
+        store.submit('x','y',2,changed,feedback=[4,5,4,5],ranges=updated,decisions=decisions,scenario_decision={**scenario,'reason':' '})
+    with pytest.raises(ValueError,match='four usefulness'):
+        store.submit('x','y',2,changed,feedback=[4,5,None,5],ranges=updated,decisions=decisions,scenario_decision=scenario)
     assert store.load('x','y',2) is None and store.load('x','y',3) is None
-    with pytest.raises(ValueError):
-        store.submit_feedback('x','y',[5]*4)
-    store.submit('x','y',2,changed,ranges=updated,decisions=decisions,scenario_decision=scenario)
-    store.submit_feedback('x','y',[4,5,4,5])
+    store.submit('x','y',2,changed,feedback=[4,5,4,5],ranges=updated,decisions=decisions,scenario_decision=scenario)
     resumed = EvaluationStore(store.path)
     assert resumed.final_feedback('x','y')==[4,5,4,5]
     assert resumed.load('x','y',1)['ratings']==ratings
     assert resumed.load('x','y',2)['ratings']==changed
     assert resumed.load('x','y',2)['ranges']==updated
-    assert resumed.load('x','y',3)['reason']=='Exit financing unavailable'
-    with pytest.raises(ValueError):
-        resumed.submit_feedback('x','y',[1]*4)
+    assert resumed.load('x','y',2)['scenario_decision']['reason']=='Exit financing unavailable'
+    assert resumed.load('x','y',3) is None and resumed.load('x','y',4) is None
 
 
 def test_validation_detects_suspicious_width_endpoints_scale_and_rating():
@@ -83,9 +77,9 @@ def test_keep_copies_the_locked_scenario_on_after_submission(tmp_path):
     initial = {'inputs':{'Annual revenue growth (%)':3},'results':{'moic':1.5}}
     changed = {'inputs':{'Annual revenue growth (%)':9},'results':{'moic':2.5}}
     store.submit('x','y',1,{'growth':2},downside=initial)
-    store.submit('x','y',2,{'growth':2},decisions={'growth':'Keep'},
+    store.submit('x','y',2,{'growth':2},decisions={'growth':'Keep'},feedback=[5]*4,
                  scenario_decision={'disposition':'Keep','scenario':changed})
-    assert store.load('x','y',3)['downside']==initial
+    assert store.load('x','y',2)['scenario_decision']['downside']==initial
     assert store.load('x','y',1)['downside']==initial
 
 
@@ -108,7 +102,7 @@ def test_thousandfold_input_warning_keeps_original_values(metric,unit,bounds,sel
 
 @pytest.mark.parametrize('metric,tail',[
     ('growth','high'),('real_growth','high'),('margin','high'),('margin_change','high'),
-    ('staff','high'),('materials','high'),('other_costs','low'),('productivity','high'),
+    ('staff','low'),('materials','low'),('other_costs','low'),('productivity','high'),
     ('capex','low'),('capex_depreciation','low'),('nwc','low'),
 ])
 def test_metric_percentile_direction(metric,tail):
@@ -120,3 +114,21 @@ def test_metric_percentile_direction(metric,tail):
     peer = {'Distribution':{'P10':10,'P25':25,'P75':75,'P90':90}}
     assert benchmark_severity(95 if tail=='high' else 5,peer,{},direction)=='Red'
     assert benchmark_severity(5 if tail=='high' else 95,peer,{},direction)=='No warning'
+
+
+def test_complete_legacy_after_in_place(tmp_path):
+    import json
+    import sqlite3
+
+    store = EvaluationStore(tmp_path/'study.sqlite3')
+    store.submit('x','y',1,{'growth':2})
+    with sqlite3.connect(store.path) as db:
+        db.execute('INSERT INTO submissions (expert,case_id,stage,payload) VALUES(?,?,?,?)',
+                   ('x','y',2,json.dumps({'ratings':{'growth':4},'feedback':None})))
+    store.finish_legacy_after('x','y',[4]*4,{'disposition':'Unable to assess','reason':'No financing'})
+    assert store.load('x','y',1)['ratings']=={'growth':2}
+    assert store.load('x','y',2)['ratings']=={'growth':4}
+    assert store.final_feedback('x','y')==[4]*4
+    assert store.load('x','y',3) is None
+    with pytest.raises(ValueError):
+        store.finish_legacy_after('x','y',[5]*4)

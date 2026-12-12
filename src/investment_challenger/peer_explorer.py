@@ -19,11 +19,6 @@ PUBLISHED_MASTER = ROOT/'data/published/orbis_named_peers.csv.gz'
 CPI = ROOT/'config/cpi.json'
 LOOKUP_CODE = tuple(Path(__file__).with_name(name) for name in ('orbis_members.py','orbis_windows.py'))
 RELATED_METRICS = {'growth': ('growth', 'real_growth'), 'margin': ('margin', 'margin_change'), 'staff': ('staff','materials')}
-DEAL_PEER_NOTES = {
-    'adjusted_ebitda': 'This check uses the company’s adjustment bridge and supporting evidence.',
-    'asking_price': 'This check uses comparable deal or market multiples when available. Open Review asking price and comparables for details.',
-    'downside': 'This check compares the scenario with the investor’s return target.',
-}
 
 
 class CohortMismatch(ValueError):
@@ -93,8 +88,15 @@ def explorer_rows(review, metric=None):
 
 
 def show_metric_peers(review, metric, *, label='View peers'):
-    """Keep the Stage 2 peer entry point visible even without a distribution."""
+    """Display only peer cohorts that contain a distribution."""
     cohorts = explorer_rows(review,metric)
+    if not cohorts:
+        if metric in ('growth','margin','staff','materials','productivity'):
+            reason = next((peer.get('Reason') for peer in review.get('peers',[])
+                           if peer['Key']==metric and peer.get('Reason')),None)
+            if reason:
+                st.caption(reason)
+        return
     pairs = list(zip(cohorts,selected_cohorts(review,metric)))
     primary = [(row,peer) for row,peer in pairs if row['Role']=='Primary']
     alternatives = [(row,peer) for row,peer in pairs if row['Role']=='Sensitivity']
@@ -102,17 +104,6 @@ def show_metric_peers(review, metric, *, label='View peers'):
         focus = next((row for row,_ in primary if row['Metric key']==metric),primary[0][0])
         with st.expander(f"{label} ({focus['Companies']})"):
             show_peer_distribution(*zip(*primary))
-    else:
-        with st.expander(label):
-            if metric in DEAL_PEER_NOTES:
-                st.caption(DEAL_PEER_NOTES[metric])
-            else:
-                st.caption('No qualifying primary peer benchmark for this check.')
-                related = RELATED_METRICS.get(metric,(metric,))
-                reasons = dict.fromkeys(peer['Reason'] for peer in review.get('peers',[])
-                                        if peer['Key'] in related and peer.get('Reason') and not peer.get('Valid peers'))
-                for reason in reasons:
-                    st.caption(reason)
     if alternatives:
         with st.expander('Supplementary peer companies'):
             show_peer_distribution(*zip(*alternatives))

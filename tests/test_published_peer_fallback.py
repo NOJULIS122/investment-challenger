@@ -34,6 +34,8 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     rows = {block.proto.id.rsplit('-row-',1)[-1]:block for block in app.get('flex_container')
             if '-row-' in block.proto.id}
     assert len(rows) == 12
+    assert sum(m.value[2:4].isdigit() and ' · ' in m.value for m in app.markdown)==10
+    assert not any(e.label.startswith(('View peers','Supplementary peer companies')) for e in rows['productivity'].expander)
     growth_row = rows['growth']
     assert any('Primary benchmark unavailable. Indicative Amber' in el.value for el in growth_row.caption)
     assert any('Historical assessment' in el.value for el in growth_row.markdown)
@@ -53,7 +55,7 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     assert all(table['Revenue (€k) 2024'].notna().all() for table in named)
 
 
-    assert not any('Was the tool helpful?' in el.value for el in app.markdown)
+    assert any('Was the tool helpful?' in el.value for el in app.markdown)
     next(button for button in app.button if button.label=='Keep all first answers').click().run()
     next(item for item in app.radio if item.key and item.key.endswith('-margin-choice')).set_value('Revise answer').run()
     next(item for item in app.number_input if item.key.endswith('-margin-minimum')).set_value(35.)
@@ -71,20 +73,20 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     next(box for box in app.checkbox if box.label=='I verified the flagged ranges, units and concern ratings').check()
     next(button for button in app.button if button.label=='Save AFTER assessment').click().run()
     assert store.load(token,digest,2) is None
-    assert not any('Was the tool helpful?' in el.value for el in app.markdown)
+    assert any('Was the tool helpful?' in el.value for el in app.markdown)
 
     next(item for item in app.text_input if item.label.startswith('Why is the downside')).set_value('Exit financing unavailable').run()
-    next(button for button in app.button if button.label=='Save AFTER assessment').click().run()
-    assert not app.exception and store.load(token,digest,3)['disposition']=='Unable to assess'
-    after = store.load(token,digest,2)
-    assert after['ranges'] == {'growth':[1,2],'margin':[35,42]}
-    assert after['feedback'] is None and after['validation']['confirmed']
-    assert after['review']['combined_risks']['risks']
-    assert store.load(token,digest,1)['ranges'] == before_ranges
     for question in app.selectbox[-4:]:
         question.set_value(4)
-    next(button for button in app.button if button.label=='Save final assessment').click().run()
-    assert not app.exception and store.final_feedback(token,digest)==[4]*4
+    next(button for button in app.button if button.label=='Save AFTER assessment').click().run()
+    assert not app.exception
+    after = store.load(token,digest,2)
+    assert after['scenario_decision']['disposition']=='Unable to assess'
+    assert after['ranges'] == {'growth':[1,2],'margin':[35,42]}
+    assert after['feedback']==[4]*4 and after['validation']['confirmed']
+    assert after['review']['combined_risks']['risks']
+    assert store.load(token,digest,1)['ranges'] == before_ranges
+    assert store.load(token,digest,3) is None and store.load(token,digest,4) is None
     comparison = next(element.value for element in app.dataframe if 'Investor BEFORE range' in element.value)
     assert comparison['Investor BEFORE range'].tolist() == ['1% to 2%', '17% to 20%']
     assert comparison['Investor AFTER range'].tolist() == ['1% to 2%', '35% to 42%']

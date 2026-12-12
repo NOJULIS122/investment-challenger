@@ -106,7 +106,7 @@ def test_saved_after_ranges_do_not_replace_locked_submissions(tmp_path):
     assert store.load('a','c',1)['ranges']=={'growth':[1,2]}
     assert store.load('a','c',2) is None
     store.submit('a','c',2,{'growth':3},ranges={'growth':[2,4]},decisions={'growth':'Revise'},
-                 scenario_decision={'disposition':'Unable to assess','reason':'No financing'})
+                 feedback=[5]*4,scenario_decision={'disposition':'Unable to assess','reason':'No financing'})
     assert store.load_after_ranges('a','c')=={}
     assert store.load('a','c',2)['ranges']=={'growth':[2,4]}
 

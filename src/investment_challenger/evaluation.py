@@ -65,21 +65,26 @@ class EvaluationStore:
             raise ValueError('Complete the downside inputs or explain why the scenario is unavailable.')
         return dict(disposition=disposition,downside=scenario,reason=reason.strip())
 
-    def submit_scenario(self, expert, case_id, disposition, *, scenario=None, reason=''):
-        """Complete an older assessment that saved financial answers separately."""
+    @staticmethod
+    def _validate_feedback(feedback):
+        if not isinstance(feedback,(list,tuple)) or len(feedback)!=4 or any(type(v) is not int or not 1<=v<=5 for v in feedback):
+            raise ValueError('Answer all four usefulness questions.')
+
+    def finish_legacy_after(self, expert, case_id, feedback, scenario_decision=None):
+        """Complete an existing AFTER record from the older split workflow."""
+        self._validate_feedback(feedback)
         with sqlite3.connect(self.path) as db:
             db.execute("BEGIN IMMEDIATE")
             records = self._records(db,expert,case_id)
-            self._require_stage(records,3)
-            self._insert(db,expert,case_id,3,self._scenario_record(records[1],disposition,scenario,reason))
-
-    def submit_feedback(self, expert, case_id, feedback):
-        if not isinstance(feedback,(list,tuple)) or len(feedback)!=4 or any(type(v) is not int or not 1<=v<=5 for v in feedback):
-            raise ValueError('Answer all four usefulness questions.')
-        with sqlite3.connect(self.path) as db:
-            db.execute("BEGIN IMMEDIATE")
-            self._require_stage(self._records(db,expert,case_id),4)
-            self._insert(db,expert,case_id,4,dict(feedback=feedback))
+            if set(records) not in ({1,2},{1,2,3}) or records[2].get('feedback') is not None:
+                raise ValueError('There is no incomplete AFTER submission.')
+            scenario = records.get(3)
+            if scenario is None:
+                scenario = self._scenario_record(records[1],**(scenario_decision or {'disposition':None}))
+            record = {**records[2],'feedback':feedback,'scenario_decision':scenario}
+            db.execute("UPDATE submissions SET payload=? WHERE expert=? AND case_id=? AND stage=2",
+                       (json.dumps(record,allow_nan=False),expert,case_id))
+            db.execute("DELETE FROM stage_drafts WHERE expert=? AND case_id=? AND stage IN (3,4)",(expert,case_id))
 
     def final_feedback(self, expert, case_id):
         legacy = self.load(expert,case_id,2) or {}
@@ -116,8 +121,10 @@ class EvaluationStore:
             raise ValueError("Expert, case, stage and a ratings mapping are required.")
         if any(not isinstance(k,str) or not k or (v is not None and (type(v) is not int or not 1 <= v <= 5)) for k,v in ratings.items()):
             raise ValueError("Concern ratings must be 1–5 or None (N/A).")
-        if feedback is not None:
-            raise ValueError('Feedback can only be saved after the separate assessment and scenario stages.')
+        if stage==2:
+            self._validate_feedback(feedback)
+        elif feedback is not None:
+            raise ValueError('Feedback belongs to the AFTER submission.')
         if stage==1 and scenario_decision is not None:
             raise ValueError('Confirm the final downside scenario with AFTER.')
         if stage==2 and (downside is not None or scenario_decision is None):
@@ -154,19 +161,17 @@ class EvaluationStore:
                 first = records[1]
                 if set(first['ratings']) != set(ratings):
                     raise ValueError('Locked Stage 1 with matching assumptions required.')
-                expected = set(ratings)-{'downside'}
+                expected = set(ratings)
                 if not isinstance(decisions,dict) or set(decisions)!=expected or any(v not in ('Keep','Revise') for v in decisions.values()):
                     raise ValueError('Choose Keep or Revise for each original financial assessment.')
                 for key in expected:
                     if decisions[key]=='Keep' and (ratings[key]!=first['ratings'][key] or
                         ranges.get(key)!=first.get('ranges',{}).get(key)):
                         raise ValueError('A kept answer must match the locked BEFORE answer.')
-                final_scenario = self._scenario_record(first,**scenario_decision)
+                record['scenario_decision'] = self._scenario_record(first,**scenario_decision)
                 record['decisions'] = decisions
                 db.execute("DELETE FROM after_range_drafts WHERE expert=? AND case_id=?",(expert,case_id))
             self._insert(db,expert,case_id,stage,record)
-            if stage==2:
-                self._insert(db,expert,case_id,3,final_scenario)
 
     def load(self, expert, case_id, stage):
         with sqlite3.connect(self.path) as db:
@@ -203,8 +208,8 @@ def compare_submissions(first, second, planted=(), *, final_feedback=None):
         peer = peers.get(key,{})
         status = peer.get('Status','Cannot check')
         low = key in ('other_costs','capex','capex_depreciation','nwc')
-        if key in ('staff','materials') and 'P25' in peer and 'P75' not in peer:
-            low = True  # Preserve the threshold used by earlier saved assessments.
+        if key in ('staff','materials'):
+            low = not ('P75' in peer and 'P25' not in peer)  # Read legacy upper-tail results as recorded.
         for cutoff, flagged in ((25 if low else 75,status in ('Amber','Red')),
                                 (10 if low else 90,status=='Red')):
             boundary = peer.get(f'P{cutoff}')
