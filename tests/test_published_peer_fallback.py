@@ -34,7 +34,7 @@ def test_local_binding_without_external_master_uses_published_peer_financials(tm
     rows = {block.proto.id.rsplit('-row-',1)[-1]:block for block in app.get('flex_container')
             if '-row-' in block.proto.id}
     assert len(rows) == 12
-    assert sum(m.value[2:4].isdigit() and ' · ' in m.value for m in app.markdown)==10
+    assert sum(block.markdown[0].value[2:4].isdigit() for block in rows.values())==10
     assert not any(e.label.startswith(('View peers','Supplementary peer companies')) for e in rows['productivity'].expander)
     growth_row = rows['growth']
     assert any('Primary benchmark unavailable. Indicative Amber' in el.value for el in growth_row.caption)
