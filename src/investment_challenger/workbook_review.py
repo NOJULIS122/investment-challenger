@@ -1,11 +1,14 @@
 """Comparable financial measures and transparent, workbook-based review findings."""
 import json
+import sqlite3
 import re
 from dataclasses import asdict
 from math import isfinite
 from pathlib import Path
 
 from . import calculations as calc
+from .research_orbis import case_catalog
+from .universal_orbis import SCHEMA, configured_catalog, load_catalog
 from .benchmarks import AggregateBenchmark, classify
 from .supplied_inflation import FILENAME, supplied_references
 from .check_availability import availability, inconsistent_inputs
@@ -96,8 +99,19 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None, *, draft2=Fal
     result = []
     context = context or {}
     requests = catalog.get('cases', {}).get(case_id, {})
-    groups = [AggregateBenchmark(**{**g, 'percentiles': {int(k):v for k,v in g['percentiles'].items()}})
-              for g in catalog.get('aggregates', [])]
+    universal = catalog.get('schema') == SCHEMA
+    rows = catalog.get('aggregates', [])
+    if universal:
+        periods = {period for request in requests.values() for period in (
+            request['period'], preceding_five_year_window(request['period']))}
+        scopes = {(industry, band) for request in requests.values() for industry, band, _ in
+                  candidate_hierarchy(request['industry'], request['revenue_group'], catalog.get('fallbacks'))}
+        rows = [row for row in rows if row['period'] in periods
+                and (row['industry'], row['revenue_group']) in scopes]
+    fields = AggregateBenchmark.__dataclass_fields__
+    groups = [AggregateBenchmark(**{k:v for k,v in row.items() if k in fields and k!='percentiles'},
+                                  percentiles={int(k):v for k,v in row['percentiles'].items()})
+              for row in rows]
     for key, (label, unit, tail) in PEER_MEASURES.items():
         record = {'Key':key, 'Assumption':label, 'Status':'Cannot check',
                   **context, 'Industry match':'Unavailable', 'Band match':'Unavailable',
@@ -136,8 +150,8 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None, *, draft2=Fal
                          and r['period']==request['period'] and (r['industry'],r['revenue_group']) in keys}
                 available = {**below, **{(r.industry,r.revenue_group):r.sample_size for r in window}}
                 item['Hierarchy counts'] = ' → '.join(
-                    f"{code}: {available.get((code,band),0)}" if level in (1,2) else
-                    f"{code} ({band}): {available.get((code,band),0)}"
+                    f"{code}: {available.get((code,band), '<30 / unavailable' if universal else 0)}" if level in (1,2) else
+                    f"{code} ({band}): {available.get((code,band), '<30 / unavailable' if universal else 0)}"
                     for code,band,level in attempts) if groups else None
                 if window:
                     item['Sensitivity comparisons'] = ' | '.join(
@@ -183,7 +197,11 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None, *, draft2=Fal
                     if older:
                         current_count = max(available.values(),default=0)
                         item['Available peers'] = current_count
-                        reason.append(f'{request["period"]} has at most {current_count} peers on this basis '
+                        if universal:
+                            reason.append(f'{request["period"]} has no qualifying cohort on this basis. '
+                                          f'Using the separate {b.period} cohort for context.')
+                        else:
+                            reason.append(f'{request["period"]} has at most {current_count} peers on this basis '
                                       f'(minimum 30). Using the separate {b.period} cohort for context.')
                     if basis!=requested_basis:
                         reason.append('The workbook does not confirm its consolidation basis.' if not requested_basis
@@ -195,13 +213,18 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None, *, draft2=Fal
                     if reason:
                         item['Reason'] = ('Reference only. ' if not comparable else '') + ' '.join(reason)
                     if outcome.value == 'Cannot check':
-                        item['Reason'] += (' Real forecast growth needs an explicit inflation assumption.'
-                                           if key == 'real_growth' and planned[key] is None
-                                           else ' The seller metric or configured percentile is missing.')
+                        if key == 'real_growth' and planned[key] is None:
+                            item['Reason'] += ' Real forecast growth needs an explicit inflation assumption.'
+                        elif planned[key] is None:
+                            item['Reason'] += ' The seller metric is unavailable.'
+                        elif universal:
+                            item['Reason'] += ' This cohort does not include the configured percentile cuts.'
+                        else:
+                            item['Reason'] += ' The configured percentile is unavailable.'
                 else:
                     best = max(below.items(),key=lambda entry:entry[1],default=None)
-                    item['Reason'] = ('The local Orbis catalog is unavailable.' if not groups else
-                                      'No published distribution with at least 30 companies for this metric, basis, band and period, including related-industry fallback.')
+                    item['Reason'] = ('The local Orbis catalog is unavailable.' if not groups and not universal else
+                                      'No qualifying distribution with at least 30 companies for this metric, basis, band and period, including related-industry fallback.')
                     if best:
                         n = best[1]
                         item['Available peers'] = n
@@ -218,7 +241,7 @@ def peer_rows(case_id, planned, thresholds, catalog, context=None, *, draft2=Fal
     return result
 
 
-def analyse(case, case_id, thresholds, catalog_path, scenario_overrides=None, *, draft2=False):
+def analyse(case, case_id, thresholds, catalog_path, scenario_overrides=None, *, draft2=False, research_db=None):
     actual, planned = financial_metrics(case)
     failures = inconsistent_inputs(case)
     for key in failures:
@@ -237,10 +260,16 @@ def analyse(case, case_id, thresholds, catalog_path, scenario_overrides=None, *,
     references = []
     requests = {}
     try:
-        if Path(catalog_path).exists():
-            catalog = json.loads(Path(catalog_path).read_text())
+        selected_catalog = configured_catalog()
+        if selected_catalog or Path(catalog_path).exists():
+            catalog = load_catalog(selected_catalog or catalog_path)
+        if selected_catalog and catalog.get('schema') != SCHEMA:
+            raise ValueError('The configured aggregate catalog uses an unsupported schema.')
         requests, context = automatic_requests(case)
-        catalog.setdefault('cases', {}).setdefault(case_id, requests)
+        if research_db is not None and requests and catalog.get('schema') != SCHEMA:
+            catalog = case_catalog(research_db,catalog,requests)
+        catalog = {**catalog, 'cases': {**catalog.get('cases', {}),
+                                      case_id: catalog.get('cases', {}).get(case_id, requests)}}
         peers = peer_rows(case_id, planned, thresholds, catalog, context, draft2=draft2)
         if draft2:
             identities = {(r['Key'],r.get('Group'),r.get('Selected revenue bands'),r.get('Benchmark period'),
@@ -254,8 +283,9 @@ def analyse(case, case_id, thresholds, catalog_path, scenario_overrides=None, *,
                                   'Accounting comparability':'Indicative','Fallback level':'Adjacent revenue bands · sensitivity',
                                   'Reason':'Reference only. This cohort expands the starting revenue band and is available for sensitivity only. '
                                            +record['Reason'].removeprefix('Reference only. ')})
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        issue = 'Cannot check peer comparisons. The approved aggregate catalog could not be read.'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+        issue = ('Cannot check peer comparisons. The local Orbis research database could not be read.'
+                 if research_db is not None and not configured_catalog() else 'Cannot check peer comparisons. The approved aggregate catalog could not be read.')
         peers = peer_rows(case_id, planned, thresholds, {})
     try:
         references = supplied_references(Path(catalog_path).with_name(FILENAME), requests.get('growth'),
@@ -297,7 +327,8 @@ def analyse(case, case_id, thresholds, catalog_path, scenario_overrides=None, *,
 def automatic_requests(case):
     profile = case.source.profile
     code = str(profile.get('NACE') or profile.get('NACE industry') or '').strip()
-    match = re.fullmatch(r'[A-Z]?\s*([0-9]{2})(?:\.?([0-9]{2}))?', code, re.I)
+    match = re.fullmatch(
+        r'[A-Z]?\s*([0-9]{2})(?:[. ]?([0-9]{2}))?(?:\s*[-–—:]\s+.+)?', code, re.I)
     activity = str(profile.get('Business','')).lower()
     inferred = not code and re.search(r'\bmanufactur\w*\s+(?:of\s+)?conveyor\b', activity)
     industry = (match[1]+(match[2] or '')) if match else ('2822' if inferred else None)

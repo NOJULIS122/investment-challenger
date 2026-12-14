@@ -9,6 +9,8 @@ from uuid import uuid4
 import pandas as pd
 import streamlit as st
 
+from .research_orbis import database_path
+from .universal_orbis import PUBLISHED_CATALOG
 from .admin import admin_page, assignments, case_digests
 from .combined_risks import analyse_combined_risks
 from .config import EVALUATION_THRESHOLDS, Thresholds
@@ -84,6 +86,8 @@ def setup_participant():
 
 
 def reveal(case,digest,expert,research,second):
+    db = database_path()
+    catalog = PUBLISHED_CATALOG if db is None and PUBLISHED_CATALOG.is_file() else CATALOG
     if second and (saved := second.get('review')) and saved.get('checks'):
         if saved.get('peer_policy')=='draft2' and not any(
             'catalog is unavailable' in item.get('Reason','') for item in saved['peers']
@@ -96,7 +100,7 @@ def reveal(case,digest,expert,research,second):
             checks = [row for row in saved['checks'] if int(row['Check'].split()[0])<=7]
             return {**saved,'deal':deal,'checks':[*checks,*deal_check_rows(deal)]}
         st.caption('Financial findings below use the original workbook and current catalog. Your saved assessment is unchanged.')
-        return analyse(case,digest,Thresholds(**saved['thresholds']),CATALOG,draft2=True)
+        return analyse(case,digest,Thresholds(**saved['thresholds']),catalog,draft2=True,research_db=db)
     prefix = f'{expert}-{digest}'
     thresholds = EVALUATION_THRESHOLDS
     if not research:
@@ -110,7 +114,7 @@ def reveal(case,digest,expert,research,second):
             except ValueError as exc:
                 st.error(str(exc))
                 st.stop()
-    return analyse(case,digest,thresholds,CATALOG,draft2=True)
+    return analyse(case,digest,thresholds,catalog,draft2=True,research_db=db)
 
 
 def core_review(review):

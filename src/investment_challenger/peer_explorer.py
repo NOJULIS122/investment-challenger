@@ -1,5 +1,7 @@
 """Inline Orbis explorer backed by verified local cohort membership."""
+import json
 import os
+import sqlite3
 from pathlib import Path
 import re
 
@@ -12,8 +14,12 @@ from .orbis_members import OrbisMembers
 from .orbis_windows import MASTER
 from .peer_groups import primary_peer_record
 from .workbook_review import PEER_MEASURES
+from .research_orbis import SOURCE, database_path, peer_details
+
+from .universal_orbis import SOURCE as AGGREGATE_SOURCE
 
 ROOT = Path(__file__).resolve().parents[2]
+
 CATALOG = ROOT/'data/processed/orbis_peers.json'
 PUBLISHED_MASTER = ROOT/'data/published/orbis_named_peers.csv.gz'
 CPI = ROOT/'config/cpi.json'
@@ -133,14 +139,19 @@ def peer_source(local):
 
 
 def show_peer_distribution(candidates, peers):
+    if all(peer.get('Source') == AGGREGATE_SOURCE for peer in peers):
+        st.caption('Aggregate catalog. This distribution provides peer counts and percentiles.')
+        st.dataframe(candidates,hide_index=True,width='stretch')
+        return
     local = runs_on_localhost()
     master = peer_source(local)
-    if master is None:
+    research = database_path() if any(peer.get('Source')==SOURCE for peer in peers) else None
+    if master is None and research is None:
         st.caption('The local Orbis master is unavailable. Set IC_ORBIS_MASTER to the original master CSV.'
                    if local else 'The benchmarks are available. An administrator can enable named peers by uploading the verified Orbis master.')
         st.dataframe(candidates,hide_index=True,width='stretch')
         return
-    files = (master,CATALOG,CPI)
+    files = (master,CATALOG,CPI) if master is not None else (CATALOG,CPI)
     # The cache decorators track these wrappers, so include the imported lookup code too.
     try:
         versions = tuple((file.st_mtime_ns,file.st_size)
@@ -164,12 +175,25 @@ def show_peer_distribution(candidates, peers):
             st.caption(f"{candidate['Role']} cohort · Comparability · {candidate['Comparison']}")
             cuts = [f'{p} {candidate[p]:.2f}' for p in ('P10','P25','P50','P75','P90') if candidate[p] is not None]
             st.caption(' · '.join(cuts))
+            if peer.get('Source') == AGGREGATE_SOURCE:
+                st.caption('Aggregate catalog. Peer counts and percentiles are shown above.')
+                continue
             try:
+                if peer.get('Source')==SOURCE:
+                    if research is None:
+                        st.caption('The local research database is unavailable.')
+                        continue
+                    details = peer_details(research,peer,json.loads(CATALOG.read_text()))
+                    if details is None:
+                        raise CohortMismatch
+                    st.caption('Reconciled financial observations. Debtors, creditors and employee counts retain their source definitions.')
+                    st.dataframe(details.drop(columns=['BvD ID']),hide_index=True,width='stretch',height=280)
+                    continue
                 details = member_table(*files,versions,peer)
             except CohortMismatch:
                 st.caption('Named peers unavailable. The verified source does not match the saved cohort.')
                 continue
-            except (OSError,ValueError,TypeError,KeyError) as error:
+            except (OSError,ValueError,TypeError,KeyError,sqlite3.Error) as error:
                 st.caption(f'The app could not open this Orbis cohort ({type(error).__name__}).')
                 continue
             st.caption('Each company is labelled with the closest of P25, P75 and P90 for this metric. '
