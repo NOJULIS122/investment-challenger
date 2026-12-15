@@ -135,7 +135,7 @@ canvas {max-width:100%;height:auto;margin:1rem 0}
 .compact-checks {display:block;border:1px solid var(--line);border-radius:8px;background:#fff}
 .compact-before,.compact-after {display:grid;gap:0;align-items:start}
 .compact-before {grid-template-columns:1.15fr .8fr 1.4fr}
-.compact-after {grid-template-columns:1.1fr .75fr .8fr 1.45fr 1.35fr}
+.compact-after {grid-template-columns:minmax(0,1.05fr) minmax(0,1.05fr) minmax(0,1.7fr) minmax(0,1.4fr)}
 .assessment-columns {background:#f1f5f9;font-size:.81rem;border-radius:8px 8px 0 0}
 .assessment-columns > *,.compact-checks .check-card > [data-column] {padding:.6rem .65rem;min-width:0}
 .compact-checks .check-card {border-width:1px 0 0 3px;border-radius:0;padding:0}
@@ -144,6 +144,12 @@ canvas {max-width:100%;height:auto;margin:1rem 0}
 .compact-checks .check-heading .badge {margin-top:.4rem}
 .compact-checks .answer,.compact-checks .seller-value {background:transparent}
 .compact-checks .answer h4,.compact-checks .seller-value small {display:none}
+.compact-checks .assessment-answers .answer h4 {display:block;margin:0 0 .25rem;font-size:.8rem;color:var(--muted)}
+.assessment-answers {display:grid;gap:.55rem;min-width:0}
+.assessment-answers .answer {padding:0;min-width:0}
+.assessment-answers .answer + .answer {border-top:1px solid var(--line);padding-top:.5rem}
+.assessment-answers .answer-inputs {flex-wrap:wrap}
+.assessment-answers .answer-inputs label {min-width:4rem}
 .compact-checks .seller-value strong {font-size:1rem}
 .compact-checks .answer input,.compact-checks .answer select {padding:.28rem .3rem}
 .compact-checks .answer-inputs {gap:.3rem}
@@ -154,7 +160,7 @@ canvas {max-width:100%;height:auto;margin:1rem 0}
 @media (max-width:900px) {
   .assessment-columns {display:none}
   .compact-checks .check-card {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .compact-checks .check-heading,.compact-checks .tool-cell {grid-column:1/-1}
+  .compact-checks .check-heading,.compact-checks .tool-cell,.compact-checks .assessment-answers {grid-column:1/-1}
   .compact-checks .check-card > [data-column]:not(.check-heading)::before {content:attr(data-column);display:block;font-weight:650;font-size:.78rem;color:var(--muted)}
 }
 
@@ -191,7 +197,7 @@ canvas {max-width:100%;height:auto;margin:1rem 0}
 }
 @media print {
   .compact-checks .check-card {display:grid;font-size:9pt}
-  .compact-checks .compact-after {grid-template-columns:repeat(5,minmax(0,1fr))}
+  .compact-checks .compact-after {grid-template-columns:1fr 1fr 1.5fr 1.4fr}
   .compact-checks .compact-before {grid-template-columns:repeat(3,minmax(0,1fr))}
   .compact-checks .check-card > [data-column] {display:block;max-width:none;grid-column:auto;padding:.3rem}
   .evidence-panel .table {max-height:none}

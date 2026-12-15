@@ -166,7 +166,7 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
     ...cuts.map(cut=>benchmark.percentiles[cut])].filter(number);
   const box = el('div',{class:'range-visual'});
   const low=values.length ? Math.min(...values) : 0, high=values.length ? Math.max(...values) : 0;
-  const x = value=>low===high ? 380 : 95+(value-low)/(high-low)*570;
+  const x = value=>low===high ? 465 : 220+(value-low)/(high-low)*490;
   const svgNode=(tag,attrs,text)=>{const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
     Object.entries(attrs).forEach(([name,value])=>node.setAttribute(name,value)); if (text) node.textContent=text; return node;};
   const svg=svgNode('svg',{viewBox:'0 0 760 166',role:'img','aria-label':
@@ -177,13 +177,13 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
     const lower=['staff','materials','other_costs','nwc'].includes(benchmark.metric);
     const ref=Boolean(benchmark.reference);
     const amber=x(benchmark.percentiles[lower?25:75]), red=x(benchmark.percentiles[lower?10:90]);
-    const sections=ref?[[65,695,'reference']]:lower?[[65,red,'red'],[red,amber,'amber'],[amber,695,'normal']]:
-      [[65,amber,'normal'],[amber,red,'amber'],[red,695,'red']];
+    const sections=ref?[[200,730,'reference']]:lower?[[200,red,'red'],[red,amber,'amber'],[amber,730,'normal']]:
+      [[200,amber,'normal'],[amber,red,'amber'],[red,730,'red']];
     sections.forEach(([a,b,tone])=>svg.append(svgNode('rect',{x:a,y:69,width:b-a,height:12,class:`zone-${tone}`})));
     const labelPositions = [];
     cuts.forEach((cut,index)=>{
       const at=x(benchmark.percentiles[cut]);
-      const labelX=Math.min(705-(cuts.length-1-index)*58,Math.max(at,(labelPositions.at(-1) ?? 7)+58));
+      const labelX=Math.min(730-(cuts.length-1-index)*58,Math.max(at,(labelPositions.at(-1) ?? 142)+58));
       labelPositions.push(labelX);
       const y=tickLabelY+index%2*23;
       svg.append(svgNode('line',{x1:at,x2:at,y1:barY,y2:83,class:'peer-tick'}));
@@ -192,7 +192,7 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
         svgNode('text',{x:labelX,y:y+12,'text-anchor':'middle',class:'axis-value'},format(benchmark.percentiles[cut])));
     });
   } else {
-    svg.append(svgNode('rect',{x:65,y:69,width:630,height:12,class:'zone-reference'}));
+    svg.append(svgNode('rect',{x:200,y:69,width:530,height:12,class:'zone-reference'}));
   }
   if (referenceBand) {
     const [lo,hi]=referenceBand.values;
@@ -200,8 +200,8 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
     svg.append(svgNode('line',{x1:a,x2:b,y1:y,y2:y,class:'range-history'}),
       svgNode('circle',{cx:a,cy:y,r:3,class:'range-history-dot'}),
       svgNode('circle',{cx:b,cy:y,r:3,class:'range-history-dot'}),
-      svgNode('text',{x:60,y:y+4,'text-anchor':'end',class:'axis-value'},'HISTORY'),
-      svgNode('text',{x:(a+b)/2,y:y-6,'text-anchor':'middle',class:'axis-value'},`${format(lo)}–${format(hi)}`));
+      svgNode('text',{x:185,y:y-2,'text-anchor':'end',class:'axis-value'},'HISTORY'),
+      svgNode('text',{x:185,y:y+11,'text-anchor':'end',class:'axis-value'},`${format(lo)}–${format(hi)}`));
   }
   if (revealed && !cuts.length) {
     svg.append(svgNode('text',{x:380,y:103,'text-anchor':'middle',class:'axis-value'},
@@ -223,8 +223,8 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
     svg.append(svgNode('line',{x1:a,x2:b,y1:y,y2:y,class:name==='BEFORE'?'range-before':'range-after'}),
       svgNode('circle',{cx:a,cy:y,r:3,class:name==='BEFORE'?'range-before-dot':'range-after-dot'}),
       svgNode('circle',{cx:b,cy:y,r:3,class:name==='BEFORE'?'range-before-dot':'range-after-dot'}),
-      svgNode('text',{x:60,y:y+4,'text-anchor':'end',class:'axis-value'},name),
-      svgNode('text',{x:Math.min(700,(a+b)/2),y:y-4,'text-anchor':'middle',class:'axis-value'},
+      svgNode('text',{x:185,y:y-2,'text-anchor':'end',class:'axis-value'},name),
+      svgNode('text',{x:185,y:y+11,'text-anchor':'end',class:'axis-value'},
         `${format(range.minimum)}–${format(range.maximum)}`));
   });
   svg.setAttribute('viewBox',`0 0 760 ${revealed ? 238 : 125}`);
@@ -745,10 +745,10 @@ function render(data) {
         
         primary?.status === 'Review' && (key === 'margin' || key === 'growth') ? el('small',{},primary.message) : null,
         el('small',{},'Ask the seller: '+data.analysis.questions[key]),toggle);
-      cells.push(answerCells[0],tool,afterCell);
+      cells.push(tool,el('div',{class:'assessment-answers'},answerCells[0],afterCell));
     }
     const headings = isBefore ? ['Financial assumption','Seller’s figure','Investor BEFORE'] :
-      ['Financial assumption','Seller’s figure','Investor BEFORE','Tool finding','Investor AFTER'];
+      ['Financial assumption','Seller’s figure','Tool finding','Investor BEFORE / AFTER'];
     cells.forEach((cell,index)=>{cell.dataset.column = headings[index];});
     const contexts = contextCharts.length ? detail('Supporting comparison charts',el('div',{class:'findings-grid'},
       contextCharts.map(row=>benchmarkCard(data,key,row)))) : null;
@@ -772,7 +772,7 @@ function render(data) {
         isComplete ? 'Both submissions are saved.' :
         'Your BEFORE answers are locked. Review the evidence and keep or revise your answers.')));
   const titles = isBefore ? ['Financial assumption','Seller’s figure','Investor BEFORE'] :
-    ['Financial assumption','Seller’s figure','Investor BEFORE','Tool finding','Investor AFTER'];
+    ['Financial assumption','Seller’s figure','Tool finding','Investor BEFORE / AFTER'];
   form.append(el('div',{class:'checks compact-checks'},
     el('div',{class:`assessment-columns ${isBefore ? 'compact-before' : 'compact-after'}`,'aria-hidden':'true'},
       titles.map(title=>el('strong',{},title))),cards));

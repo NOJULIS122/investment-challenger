@@ -31,7 +31,11 @@ test('historical, before and after ranges occupy distinct labelled rows', () => 
   const lines = svg.children.filter(item=>['range-history','range-before','range-after'].includes(item.attrs.class));
   assert.deepEqual(lines.map(line=>line.attrs.y1),[164,193,222]);
   const labels = svg.children.filter(item=>['HISTORY','BEFORE','AFTER'].includes(item.textContent));
-  assert.deepEqual(labels.map(item=>item.attrs.x),[60,60,60]);
+  assert.deepEqual(labels.map(item=>item.attrs.x),[185,185,185]);
+  const values = svg.children.filter(item=>['180–200','250–252'].includes(item.textContent));
+  assert.equal(values.length,3);
+  assert.ok(values.every(item=>item.attrs.x === 185 && item.attrs['text-anchor'] === 'end'));
+  assert.ok(lines.every(line=>line.attrs.x1 >= 220));
 });
 
 test('peer threshold colours require 30 observations and respect low-tail costs', () => {
