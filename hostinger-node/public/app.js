@@ -196,12 +196,12 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
   }
   if (referenceBand) {
     const [lo,hi]=referenceBand.values;
-    const y=revealed ? 151 : 95;
-    svg.append(svgNode('rect',{x:x(lo),y:revealed?y-11:68,width:Math.max(3,x(hi)-x(lo)),height:revealed?4:14,class:'zone-history'}),
-      svgNode('text',{x:(x(lo)+x(hi))/2,y,'text-anchor':'middle',class:'axis-value'},
-        `${referenceBand.label} ${format(lo)}–${format(hi)}`));
-  } else if (revealed) {
-    svg.append(svgNode('text',{x:380,y:151,'text-anchor':'middle',class:'axis-value'},'Historical range unavailable'));
+    const y=revealed ? 164 : 96, a=x(lo), b=x(hi);
+    svg.append(svgNode('line',{x1:a,x2:b,y1:y,y2:y,class:'range-history'}),
+      svgNode('circle',{cx:a,cy:y,r:3,class:'range-history-dot'}),
+      svgNode('circle',{cx:b,cy:y,r:3,class:'range-history-dot'}),
+      svgNode('text',{x:60,y:y+4,'text-anchor':'end',class:'axis-value'},'HISTORY'),
+      svgNode('text',{x:(a+b)/2,y:y-6,'text-anchor':'middle',class:'axis-value'},`${format(lo)}–${format(hi)}`));
   }
   if (revealed && !cuts.length) {
     svg.append(svgNode('text',{x:380,y:103,'text-anchor':'middle',class:'axis-value'},
@@ -219,7 +219,7 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
         `${label} ${format(value)}`));
   });
   ranges.forEach(([name,range],i)=>{
-    const y=(revealed ? 174 : 96)+i*17, a=x(range.minimum), b=x(range.maximum);
+    const y=(revealed ? 193 : 104)+i*29, a=x(range.minimum), b=x(range.maximum);
     svg.append(svgNode('line',{x1:a,x2:b,y1:y,y2:y,class:name==='BEFORE'?'range-before':'range-after'}),
       svgNode('circle',{cx:a,cy:y,r:3,class:name==='BEFORE'?'range-before-dot':'range-after-dot'}),
       svgNode('circle',{cx:b,cy:y,r:3,class:name==='BEFORE'?'range-before-dot':'range-after-dot'}),
@@ -227,7 +227,7 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
       svgNode('text',{x:Math.min(700,(a+b)/2),y:y-4,'text-anchor':'middle',class:'axis-value'},
         `${format(range.minimum)}–${format(range.maximum)}`));
   });
-  svg.setAttribute('viewBox',`0 0 760 ${revealed ? 202 : 115}`);
+  svg.setAttribute('viewBox',`0 0 760 ${revealed ? 238 : 125}`);
   const legend=cuts.length ? `${benchmark.reference?'Supplementary':benchmark.formal?'Formal':'Indicative'} Orbis peer cohort · ${benchmark.description ?? benchmark.group ?? ''} · €${benchmark.band ?? '—'} · ${benchmark.basis ?? 'basis unavailable'} · ${benchmark.count} companies · ${benchmark.period}` :
     benchmark ? 'Peer percentile distribution unavailable (minimum 30 companies).' : referenceBand ? `${referenceBand.label} · company workbook · neutral historical evidence` : 'Company values and investor range · no comparable benchmark band';
   box.append(el('div',{class:'benchmark-axis-scroll',tabindex:'0'},svg),el('small',{class:'muted'},`${unit} · ${legend}`));

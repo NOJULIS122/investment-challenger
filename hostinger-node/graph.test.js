@@ -18,11 +18,20 @@ const classes = svg => svg.children.map(item => item.attrs.class);
 
 test('historical ranges and supplementary cohorts do not imply warning thresholds', () => {
   const history = svgFor({referenceBand:{label:'History',values:[1,5]},revealed:true});
-  assert.ok(classes(history).includes('zone-history'));
+  assert.ok(classes(history).includes('range-history'));
   assert.ok(!classes(history).includes('zone-red'));
   const supplementary = svgFor({benchmark:{count:63,reference:true,percentiles:{10:1,25:2,50:3,75:4,90:5}}});
   assert.ok(classes(supplementary).includes('zone-reference'));
   assert.ok(!classes(supplementary).includes('zone-amber'));
+});
+
+test('historical, before and after ranges occupy distinct labelled rows', () => {
+  const svg = svgFor({referenceBand:{label:'History',values:[180,200]},
+    before:{minimum:250,maximum:252},after:{minimum:250,maximum:252},revealed:true});
+  const lines = svg.children.filter(item=>['range-history','range-before','range-after'].includes(item.attrs.class));
+  assert.deepEqual(lines.map(line=>line.attrs.y1),[164,193,222]);
+  const labels = svg.children.filter(item=>['HISTORY','BEFORE','AFTER'].includes(item.textContent));
+  assert.deepEqual(labels.map(item=>item.attrs.x),[60,60,60]);
 });
 
 test('peer threshold colours require 30 observations and respect low-tail costs', () => {

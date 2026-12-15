@@ -165,7 +165,10 @@ canvas {max-width:100%;height:auto;margin:1rem 0}
 .evidence-panel .table th {white-space:nowrap;z-index:1}
 .evidence-panel .table td:not(:first-child) {overflow-wrap:normal}
 .evidence-panel .peer-browser td:not(:first-child) {white-space:nowrap;font-variant-numeric:tabular-nums}
-.compact-checks .seller-value strong,.percentile-chart strong,.answer-values dd {white-space:nowrap}
+.percentile-chart strong,.answer-values dd {white-space:nowrap}
+.compact-checks .seller-value strong {white-space:normal;overflow-wrap:normal}
+.compact-checks .answer-values {flex-direction:column;gap:.2rem}
+.compact-checks .answer-values > div {min-width:0}
 .growth-visual svg {display:block;width:100%;max-width:760px;height:auto;margin:.25rem auto 0}
 .growth-visual small {text-align:center}
 .zone-normal {fill:#d7efe3}
@@ -224,11 +227,13 @@ canvas {max-width:100%;height:auto;margin:1rem 0}
 .assessment-range {grid-column:1/-1;min-width:0;padding:0 .9rem .65rem}
 .range-visual svg {display:block;width:100%;min-width:500px;max-width:760px;height:auto}
 .range-axis {stroke:#8ba0b4;stroke-width:3}
-.range-before,.range-after {stroke-width:5;stroke-linecap:round}
+.range-before,.range-after,.range-history {stroke-width:5;stroke-linecap:round}
 .range-before {stroke:#52677b}
 .range-after {stroke:#17645a}
+.range-history {stroke:#6e9fc5}
 .range-before-dot {fill:#52677b}
 .range-after-dot {fill:#17645a}
+.range-history-dot {fill:#6e9fc5}
 .range-visual text {font-size:12px;fill:#253d52;paint-order:stroke;stroke:#fff;stroke-width:3px}
 .range-width-note {margin:.3rem 0;color:#52647a;font-size:.85rem}
 .assessment-range {padding-top:0;padding-bottom:.35rem}
