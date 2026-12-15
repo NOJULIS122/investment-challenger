@@ -687,7 +687,7 @@ function render(data) {
         ? actual.revenue/workbook.actual.at(-1).employees : null,
       capex:actual?.revenue>0 && Number.isFinite(actual.capex) ? 100*actual.capex/actual.revenue : null,
       nwc:actual?.revenue>0 && Number.isFinite(actual.nwc) ? 100*actual.nwc/actual.revenue : null,
-      cash_flow:workbook.actual.at(-1)?.fcff,adjusted_ebitda:data.analysis.adjustments.seller.reported};
+      cash_flow:workbook.actual.at(-1)?.fcff,adjusted_ebitda:workbook.seller?.reported};
     const compatible = {growth:'growth',margin:'margin',productivity:'productivity',capex:null,nwc:null};
     const peer = !isBefore ? primaryPeer(benchmarks,compatible[key]) ??
       (key==='productivity' ? benchmarks.find(row=>row.metric==='productivity') : null) : null;
