@@ -211,11 +211,11 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
     svg.append(svgNode('text',{x:380,y:40,'text-anchor':'middle',class:'axis-value'},'No numerical values available'));
   }
 
-  [['Seller',seller,14],['History',history,34],...extraMarkers].forEach(([label,value,y])=>{
-    if (!number(value)) return;
+  [['Seller',seller],['History',history],...extraMarkers].filter(([,value])=>number(value)).forEach(([label,value],index)=>{
     const at=x(value);
-    svg.append(svgNode('line',{x1:at,x2:at,y1:y+5,y2:68,class:label==='Seller'?'marker-forecast':'marker-history'}),
-      svgNode('text',{x:at,y,'text-anchor':'middle',class:label==='Seller'?'label-forecast':'label-history'},
+    const labelY=12+index*15;
+    svg.append(svgNode('line',{x1:at,x2:at,y1:50,y2:68,class:label==='Seller'?'marker-forecast':'marker-history'}),
+      svgNode('text',{x:Math.max(90,Math.min(690,at)),y:labelY,'text-anchor':'middle',class:label==='Seller'?'label-forecast':'label-history'},
         `${label} ${format(value)}`));
   });
   ranges.forEach(([name,range],i)=>{

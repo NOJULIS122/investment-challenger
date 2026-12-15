@@ -50,3 +50,12 @@ test('peer threshold colours require 30 observations and respect low-tail costs'
 test('supporting peer charts are withheld before the first submission', () => {
   assert.match(source, /const contextCharts = \(isBefore \? \[\]/);
 });
+
+test('seller and historical marker lines start below their label lanes', () => {
+  const svg = svgFor({seller:251.99,history:199.5,revealed:true});
+  const markers = svg.children.filter(item=>['marker-forecast','marker-history'].includes(item.attrs.class));
+  assert.equal(markers.length,2);
+  assert.ok(markers.every(item=>item.attrs.y1 === 50));
+  const labels = svg.children.filter(item=>['label-forecast','label-history'].includes(item.attrs.class));
+  assert.ok(labels.every(item=>item.attrs.y < 50));
+});
