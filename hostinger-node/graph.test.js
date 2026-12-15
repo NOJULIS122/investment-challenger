@@ -30,11 +30,10 @@ test('historical, before and after ranges occupy distinct labelled rows', () => 
     before:{minimum:250,maximum:252},after:{minimum:250,maximum:252},revealed:true});
   const lines = svg.children.filter(item=>['range-history','range-before','range-after'].includes(item.attrs.class));
   assert.deepEqual(lines.map(line=>line.attrs.y1),[164,193,222]);
-  const labels = svg.children.filter(item=>['HISTORY','BEFORE','AFTER'].includes(item.textContent));
+  const labels = svg.children.filter(item=>/^(HISTORY|BEFORE|AFTER) /.test(item.textContent ?? ''));
   assert.deepEqual(labels.map(item=>item.attrs.x),[185,185,185]);
-  const values = svg.children.filter(item=>['180–200','250–252'].includes(item.textContent));
-  assert.equal(values.length,3);
-  assert.ok(values.every(item=>item.attrs.x === 185 && item.attrs['text-anchor'] === 'end'));
+  assert.deepEqual(labels.map(item=>item.textContent),['HISTORY 180–200','BEFORE 250–252','AFTER 250–252']);
+  assert.ok(labels.every(item=>item.attrs['text-anchor'] === 'end'));
   assert.ok(lines.every(line=>line.attrs.x1 >= 220));
 });
 

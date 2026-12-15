@@ -173,7 +173,7 @@ canvas {max-width:100%;height:auto;margin:1rem 0}
 .evidence-panel .peer-browser td:not(:first-child) {white-space:nowrap;font-variant-numeric:tabular-nums}
 .percentile-chart strong,.answer-values dd {white-space:nowrap}
 .compact-checks .seller-value strong {white-space:normal;overflow-wrap:normal}
-.compact-checks .answer-values {flex-direction:column;gap:.2rem}
+.compact-checks .answer-values {flex-direction:row;gap:1rem;flex-wrap:wrap}
 .compact-checks .answer-values > div {min-width:0}
 .growth-visual svg {display:block;width:100%;max-width:760px;height:auto;margin:.25rem auto 0}
 .growth-visual small {text-align:center}
@@ -257,4 +257,23 @@ canvas {max-width:100%;height:auto;margin:1rem 0}
 @media print {
   .range-visual svg {min-width:0;print-color-adjust:exact}
   .range-visual {break-inside:avoid}
+}
+
+/* Keep the main chart beneath the assumption and seller figure, with the
+   finding and the stacked investor answers beside it. Supporting evidence
+   remains full-width and follows the assessment. */
+@media screen and (min-width:901px) {
+  .compact-checks .check-card > .check-heading {grid-column:1;grid-row:1}
+  .compact-checks .check-card > .seller-value {grid-column:2;grid-row:1}
+  .compact-checks .compact-after > .tool-cell {grid-column:3;grid-row:1 / span 2}
+  .compact-checks .compact-after > .assessment-answers {grid-column:4;grid-row:1 / span 2}
+  .compact-checks .compact-before > .answer {grid-column:3;grid-row:1 / span 2}
+  .compact-checks .check-card > .assessment-range:not(.supporting-charts) {
+    grid-column:1 / 3;grid-row:2;padding:0 .45rem .45rem;min-width:0
+  }
+  .compact-checks .check-card > .assessment-range:not(.supporting-charts) svg {
+    min-width:0;width:100%;height:auto
+  }
+  .compact-checks .check-card > .assessment-range:not(.supporting-charts) svg text {font-size:15px}
+  .compact-checks .check-card > .assessment-range:not(.supporting-charts) small {font-size:.68rem;line-height:1.2}
 }

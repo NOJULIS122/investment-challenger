@@ -200,8 +200,7 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
     svg.append(svgNode('line',{x1:a,x2:b,y1:y,y2:y,class:'range-history'}),
       svgNode('circle',{cx:a,cy:y,r:3,class:'range-history-dot'}),
       svgNode('circle',{cx:b,cy:y,r:3,class:'range-history-dot'}),
-      svgNode('text',{x:185,y:y-2,'text-anchor':'end',class:'axis-value'},'HISTORY'),
-      svgNode('text',{x:185,y:y+11,'text-anchor':'end',class:'axis-value'},`${format(lo)}–${format(hi)}`));
+      svgNode('text',{x:185,y:y+4,'text-anchor':'end',class:'axis-value'},`HISTORY ${format(lo)}–${format(hi)}`));
   }
   if (revealed && !cuts.length) {
     svg.append(svgNode('text',{x:380,y:103,'text-anchor':'middle',class:'axis-value'},
@@ -223,9 +222,8 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
     svg.append(svgNode('line',{x1:a,x2:b,y1:y,y2:y,class:name==='BEFORE'?'range-before':'range-after'}),
       svgNode('circle',{cx:a,cy:y,r:3,class:name==='BEFORE'?'range-before-dot':'range-after-dot'}),
       svgNode('circle',{cx:b,cy:y,r:3,class:name==='BEFORE'?'range-before-dot':'range-after-dot'}),
-      svgNode('text',{x:185,y:y-2,'text-anchor':'end',class:'axis-value'},name),
-      svgNode('text',{x:185,y:y+11,'text-anchor':'end',class:'axis-value'},
-        `${format(range.minimum)}–${format(range.maximum)}`));
+      svgNode('text',{x:185,y:y+4,'text-anchor':'end',class:'axis-value'},
+        `${name} ${format(range.minimum)}–${format(range.maximum)}`));
   });
   svg.setAttribute('viewBox',`0 0 760 ${revealed ? 238 : 125}`);
   const legend=cuts.length ? `${benchmark.reference?'Supplementary':benchmark.formal?'Formal':'Indicative'} Orbis peer cohort · ${benchmark.description ?? benchmark.group ?? ''} · €${benchmark.band ?? '—'} · ${benchmark.basis ?? 'basis unavailable'} · ${benchmark.count} companies · ${benchmark.period}` :
@@ -752,7 +750,7 @@ function render(data) {
     cells.forEach((cell,index)=>{cell.dataset.column = headings[index];});
     const contexts = contextCharts.length ? detail('Supporting comparison charts',el('div',{class:'findings-grid'},
       contextCharts.map(row=>benchmarkCard(data,key,row)))) : null;
-    if (contexts) { contexts.className='assessment-range supporting-charts'; contexts.open=true; }
+    if (contexts) contexts.className='assessment-range supporting-charts';
     if (!isBefore && key === 'downside' && scenario) downsideReport.prepend(
       el('h4',{},'IRR and required return (%)'),
       assessmentAxis({key:'Downside IRR',unit:'%',seller:null,history:null,
