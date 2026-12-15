@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Investment Challenger</title>
+  <link rel="stylesheet" href="/styles.css?v=unified-assessment-charts-20">
+  <script type="module" src="/app.js?v=unified-assessment-charts-20"></script>
+</head>
+<body>
+  <header><div><h1>Investment Challenger</h1><p>Review the seller’s plan, record your initial assessment, then compare it with the tool’s findings.</p></div></header>
+  <main>
+    <section><h2>Financial workbook</h2><form id="upload"><label for="workbook">Standardised Excel workbook</label><input id="workbook" type="file" accept=".xlsx" required><button>Open workbook</button></form></section>
+    <p id="status" role="status" aria-live="polite">Select a workbook to begin.</p>
+    <div id="review"></div>
+  </main>
+</body>
+</html>
