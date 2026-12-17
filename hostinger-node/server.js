@@ -5,7 +5,7 @@ import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readWorkbook, finite} from './workbook.js';
-import {financials, labels, feedbackLabels, scenarioFields, scenario as calculateScenario} from './analysis.js';
+import {financials, labels, assessmentMetrics, feedbackLabels, scenarioFields, scenario as calculateScenario} from './analysis.js';
 import {comparisons, databaseStatus, growthPriceContext} from './orbis.js';
 import {SheetsStore, makeEvent} from './research_sheets.js';
 import {validBounds, downsideExceptionRequired} from './public/assessment.js';
@@ -61,17 +61,20 @@ app.use((req, res, next) => {
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 app.use('/api', express.json({limit: '128kb'}));
 app.get('/api/health', (req, res) => res.json(databaseStatus()));
-app.get('/api/config', (req, res) => res.json({labels, feedbackLabels, scenarioFields, namedPeers}));
+app.get('/api/config', (req, res) => res.json({labels, assessmentMetrics, feedbackLabels, scenarioFields, namedPeers}));
 
 function response(record) {
   const workbook = JSON.parse(record.workbook);
   const before = record.before && JSON.parse(record.before);
   const after = record.after && JSON.parse(record.after);
   const analysis = financials(workbook, before?.scenario);
+  const finalAnalysis = after ? financials(workbook, after.scenario) : null;
   const stage = after ? 'complete' : before ? 'after' : 'before';
   const pending = db.prepare('SELECT submission FROM research_outbox WHERE token=? AND stage=? AND synced=0').get(record.token,stage);
-  return {pending:pending ? JSON.parse(pending.submission) : null, token: record.token, stage, workbook, before, after, values: analysis.values,
-    defaults: analysis.projected.values, companyFinancials: analysis.companyFinancials, historicalGrowth:analysis.historicalGrowth, ...(before ? {analysis, growthPriceContext:growthPriceContext(workbook,analysis.historicalGrowth), finalScenario: after ? financials(workbook, after.scenario).projected : null, benchmarks: comparisons(workbook, analysis.values)} : {})};
+  const pendingAnswers = pending ? JSON.parse(pending.submission) : null;
+  if (pendingAnswers) delete pendingAnswers.peerSnapshot;
+  return {pending:pendingAnswers, token: record.token, stage, workbook, before, after, values: analysis.values,
+    defaults: analysis.projected.values, companyFinancials: analysis.companyFinancials, historicalGrowth:analysis.historicalGrowth, ...(before ? {analysis, growthPriceContext:growthPriceContext(workbook,analysis.historicalGrowth), finalScenario: finalAnalysis?.projected ?? null, finalReturnComparison:finalAnalysis?.returnComparison ?? null, benchmarks: before.peerSnapshot ?? comparisons(workbook, analysis.values)} : {})};
 }
 
 app.post('/api/workbook', express.raw({type: 'application/octet-stream', limit: '8mb'}), async (req, res) => {
@@ -126,6 +129,7 @@ app.post('/api/review/:token/:stage', async (req, res) => {
   const scenario = Object.fromEntries(Object.keys(scenarioFields).filter(key => finite(payload.scenario?.[key]))
     .map(key => [key, payload.scenario[key]]));
   const saved = {answers, scenario, submitted: pendingSubmission?.submission ? JSON.parse(pendingSubmission.submission).submitted : new Date().toISOString()};
+  if (stage === 'before' && !pendingSubmission) saved.peerSnapshot = comparisons(workbook,financials(workbook,scenario).values);
   if (stage === 'after') {
     const result = calculateScenario(workbook, scenario);
     if (downsideExceptionRequired(result)) {

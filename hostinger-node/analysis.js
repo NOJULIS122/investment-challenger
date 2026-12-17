@@ -7,6 +7,12 @@ export const labels = [
   ['cash_flow', 'Cash flow', '€k'], ['adjusted_ebitda', 'Adjusted EBITDA', '€k'],
   ['asking_price', 'Asking price', '€k'], ['downside', 'Downside case', '×']
 ];
+export const assessmentMetrics = {
+  growth:'Five-year nominal revenue CAGR', margin:'Year 5 EBITDA margin', staff:'Year 5 combined operating costs / revenue',
+  productivity:'Year 5 revenue / employee', capex:'Year 5 CAPEX / revenue', nwc:'Year 5 trade NWC / revenue',
+  cash_flow:'Year 5 seller cash flow, on the workbook basis', adjusted_ebitda:'Adjusted EBITDA',
+  asking_price:'Enterprise value', downside:'Downside MOIC'
+};
 export const scenarioFields = {
   growth: 'Downside revenue growth (%)', margin: 'Downside EBITDA margin (%)',
   years: 'Holding period (years)', multiple: 'Exit multiple', equity: 'Invested equity (EUR thousand)',
@@ -21,16 +27,29 @@ export const feedbackLabels = ['The tool helped me identify additional risks.', 
 
 export function scenario(workbook, overrides = {}) {
   const values = Object.fromEntries(Object.entries(scenarioFields).map(([key, field]) =>
-    [key, finite(overrides[key]) ? overrides[key] : finite(workbook.profile[field]) ? workbook.profile[field] : null]));
+    [key, finite(overrides[key]) ? overrides[key] : finite(workbook.profile[field]) ? workbook.profile[field] : key === 'years' ? 5 : null]));
   const {growth, margin, years, multiple, equity, debt, cash, distributions, target, entryPurchaseEquity, entryDebt, transactionCosts} = values;
   const missing = Object.keys(values).filter(key => !['target','entryPurchaseEquity','entryDebt','transactionCosts'].includes(key) && values[key] === null);
   const targetNote = target === null ? ' Enter a required return to assess whether the scenario meets your target.' : '';
-  if (missing.length) return {values, missing, gap: 'Missing calculation inputs: ' + missing.map(key => scenarioFields[key]).join(', ') + '.' + targetNote};
+  const entryEv = workbook.profile['Asking price, EV (EUR thousand)'];
+  const targetNetDebt = workbook.sheets['Net debt & NWC']?.find(row=>row[0]==='Net debt incl. debt-like items')?.[workbook.actual.length];
+  const impliedPurchaseEquity = finite(entryEv) && finite(targetNetDebt) ? entryEv - targetNetDebt : null;
+  const purchasePrice = entryPurchaseEquity ?? impliedPurchaseEquity;
+  const funding = sum([equity,entryDebt]);
+  const uses = sum([purchasePrice,transactionCosts]);
+  const entryReconciliation = funding !== null && uses !== null ? funding - uses : null;
+  const priceDifference = finite(entryPurchaseEquity) && impliedPurchaseEquity !== null ? entryPurchaseEquity-impliedPurchaseEquity : null;
+  const entryBridge = {entryEv,targetNetDebt,impliedPurchaseEquity,purchasePrice,equity,entryDebt,transactionCosts,funding,uses,priceDifference,entryReconciliation};
+  if (missing.length) return {values, entryBridge, missing, gap: 'Missing calculation inputs: ' + missing.map(key => scenarioFields[key]).join(', ') + '.' + targetNote};
+  if (Math.abs(priceDifference ?? 0) > .01 || Math.abs(entryReconciliation ?? 0) > .01)
+    return {values, entryBridge, entryReconciliation, gap: Math.abs(priceDifference ?? 0) > .01
+      ? 'Entered equity purchase price differs from asking EV less target net debt.'
+      : 'Acquisition funding differs from the equity purchase price plus transaction costs.'};
   const base = workbook.actual.at(-1).revenue;
   if (!(base > 0 && growth > -100 && margin >= 0 && Number.isInteger(years) && years >= 1 && years <= 30 &&
         multiple > 0 && equity > 0 && debt >= 0 && cash >= 0 && distributions >= 0 &&
         (entryPurchaseEquity === null || entryPurchaseEquity >= 0) && (entryDebt === null || entryDebt >= 0) && (transactionCosts === null || transactionCosts >= 0) && (target === null || target > -100)))
-    return {values, gap: 'Review the holding period and scenario values. Equity and exit multiple must be positive.'};
+    return {values, entryBridge, gap: 'Review the holding period and scenario values. Equity and exit multiple must be positive.'};
   const year5Revenue = base * (1 + growth / 100) ** 5;
   const year5Ebitda = year5Revenue * margin / 100;
   const exitRevenue = base * (1 + growth / 100) ** years;
@@ -55,13 +74,9 @@ export function scenario(workbook, overrides = {}) {
     irr = 100 * ((lo + hi) / 2 - 1);
   }
   const notices = [];
-  const entryReconciliation = finite(entryPurchaseEquity) && finite(entryDebt) && finite(transactionCosts)
-    ? equity + entryDebt - entryPurchaseEquity - transactionCosts : null;
-  if (entryReconciliation !== null && Math.abs(entryReconciliation) > 1e-6)
-    return {values, gap:'Entry equity plus entry debt does not equal the equity purchase price plus transaction costs. Check the financing bridge.',entryReconciliation};
   if (proceeds > equity * 100 || irr !== null && irr > 100) notices.push('The result exceeds the absolute review guide of 100× MOIC or 100% annual IRR. Review entry equity, exit EBITDA, the exit multiple, debt and cash. This guide identifies extreme values, not an investment limit.');
   if (target !== null && target < 0) notices.push('The entered required annual return is negative. Confirm the target.');
-  return {values, entryReconciliation, year5Revenue, year5Ebitda, exitRevenue, exitEbitda, exitEv, exitEquity, proceeds, cashFlows, notices, moic: proceeds / equity, irr,
+  return {values, entryBridge, entryReconciliation, year5Revenue, year5Ebitda, exitRevenue, exitEbitda, exitEv, exitEquity, proceeds, cashFlows, notices, moic: proceeds / equity, irr,
     targetGap: finite(irr) && finite(target) ? irr - target : null};
 }
 
@@ -79,6 +94,10 @@ export function financials(workbook, overrides) {
   const inflation = profile['Forecast inflation (%)'];
   const growth = unreliable.includes('revenue') ? null : cagr(base.revenue, end.revenue, 5);
   const margin = unreliable.some(key => key === 'revenue' || key === 'ebitda') ? null : ratio(end.ebitda, end.revenue, 100);
+  const returnComparison = finite(growth) && finite(margin) && margin >= 0 ? {
+    seller:scenario(workbook,{...projected.values,years:5,growth,margin}),
+    downside:scenario(workbook,{...projected.values,years:5})
+  } : null;
   const asking = profile['Asking price, EV (EUR thousand)'];
   const historicalMargin = ratio(base.ebitda, base.revenue, 100);
   const simpleFcf = sum([end.ebitda, ...[end.capex, end.nwcChange, end.taxes].map(v => finite(v) ? -v : null)]);
@@ -179,7 +198,19 @@ export function financials(workbook, overrides) {
   const operatingNwc = plan.map((row,index)=>({year:row.year,trade:row.nwcChange,operating:row.operatingNwcChange,
     unexplained:change(row.operatingNwcChange,row.nwcChange),
     cashImpact:finite(row.operatingNwcChange)? -row.operatingNwcChange:null}));
-  return {costSavings:sum(costBridge.map(row=>row.impact)),costBridge,capacityEvidence,operatingNwc,
+  const sellerEvidence = workbook.sheets['Business plan'].flat().filter(line=>
+    typeof line === 'string' && /^Seller.s comment:/i.test(line) &&
+    /capacity|shift|production|contracts?|procurement|suppliers?|inventory|payment/i.test(line));
+  const connections = [];
+  if (finite(growth) && growth > 0) connections.push('Revenue growth requires enough demand and delivery capacity. Check the timing and volume of signed customer contracts against the production plan.');
+  if (finite(values.margin_change) && values.margin_change > 0) connections.push('The EBITDA margin expands. Check that staff, material and other cost savings can be achieved together and that higher output per employee is supported by staffing, shifts and available capacity.');
+  if (finite(growth) && growth > 0) connections.push('Cross-check the CAPEX and maintenance plan against capacity needs. Check that inventory, customer collections and supplier terms support the working-capital cash requirements as sales grow.');
+  const capacityFlags = [...internal.productivity, ...internal.capex, ...internal.nwc]
+    .filter(item=>item.status === 'Review').map(item=>item.label);
+  if (capacityFlags.length) connections.push(`The plan needs supporting evidence on ${capacityFlags.join(', ')}. Compare the seller’s explanation with the relevant operating schedules before drawing a conclusion.`);
+  else if (connections.length) connections.push('The available history checks found no productivity, investment or working-capital exception. Verify the operating evidence before treating the plan as supported.');
+  return {costSavings:sum(costBridge.map(row=>row.impact)),costBridge,capacityEvidence,operatingNwc,returnComparison,
+    combinedInterpretation:{connections,sellerEvidence},
     entryEv:finite(profile['Asking price, EV (EUR thousand)']) ? profile['Asking price, EV (EUR thousand)'] : null, values: {...values, productivity_change:productivityChange}, companyFinancials, caseReferences,
     historicalGrowth: cagr(first.revenue, base.revenue, actual.length - 1), historicalMargin,
     nwc, simpleFcf, capexDepreciation, flatNwc, projected, questions, valuation, internal,

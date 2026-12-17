@@ -14,7 +14,8 @@ export const TABS = {
 };
 const digest = value => createHash('sha256').update(value).digest('hex');
 const appVersion = JSON.parse(readFileSync(new URL('./package.json',import.meta.url))).version;
-const benchmarkVersion = digest(readFileSync(new URL('./config/orbis_benchmarks.json.gz',import.meta.url)));
+const benchmarkVersion = digest(Buffer.concat(['./config/orbis_benchmarks.json.gz','./config/orbis_peer_references.json',
+  './config/cpi.json','./orbis.js'].map(path=>readFileSync(new URL(path,import.meta.url)))));
 const midpoint = r => Number.isFinite(r?.minimum) && Number.isFinite(r?.maximum) ? (r.minimum+r.maximum)/2 : null;
 const width = r => Number.isFinite(r?.minimum) && Number.isFinite(r?.maximum) ? r.maximum-r.minimum : null;
 const difference = (after,before) => Number.isFinite(after) && Number.isFinite(before) ? after-before : '';
@@ -27,7 +28,7 @@ export function makeEvent(record, stage, submission, participant, order) {
   const identity = digest(`${session}:${stage}`);
   const result = financials(workbook,submission.scenario);
   const findings = financials(workbook, stage === 'after' ? previous?.scenario : submission.scenario);
-  const peers = comparisons(workbook,findings.values);
+  const peers = previous?.peerSnapshot ?? submission.peerSnapshot ?? comparisons(workbook,findings.values);
   const rows = {};
   const add = (tab, suffix, values) => {
     (rows[tab] ??= []).push([`${identity}:${suffix}`,...values].map(v=>v == null ? '' : v));
@@ -39,7 +40,7 @@ export function makeEvent(record, stage, submission, participant, order) {
     const current = submission.answers[key] ?? {};
     const before = previous?.answers?.[key];
     const compatible = key !== 'staff' || current.basis === before?.basis;
-    add('Assessments',key,[participant,session,caseName,stage,key,name,current.minimum,current.maximum,current.concern,
+    add('Assessments',key,[participant,session,caseName,stage,key,name,current.minimum,current.maximum,current.concern === null ? 'N/A' : current.concern,
       current.reason,stage==='after'&&compatible?difference(current.concern,before?.concern):'',
       stage==='after'&&compatible?difference(midpoint(current),midpoint(before)):'',
       stage==='after'&&compatible?difference(width(current),width(before)):'',current.basis]);
@@ -50,7 +51,26 @@ export function makeEvent(record, stage, submission, participant, order) {
     add('Feedback','feedback',[participant,session,stage,...submission.feedback]);
   }
   add('Benchmark Snapshots','snapshots',[participant,session,stage,
-    JSON.stringify({values:findings.values,internal:findings.internal,questions:findings.questions}),
+    JSON.stringify({values:findings.values,internal:findings.internal,questions:findings.questions,
+      combinedInterpretation:findings.combinedInterpretation, returnComparison:result.returnComparison,
+      entryBridge:result.projected.entryBridge,
+      newConcerns:stage==='after' ? labels.filter(([key])=>{
+        const from=previous?.answers?.[key]?.concern, to=submission.answers[key]?.concern;
+        return Number.isInteger(from) && from <= 2 && Number.isInteger(to) && to >= 3;
+      }).map(([key])=>key) : [],
+      thresholdEvaluation:peers.rows.filter(row=>row.primaryThresholdEligible).map(row=>{
+        const check = {real_growth:'growth',margin_change:'margin',materials:'staff',staff:'staff'}[row.metric] ?? row.metric;
+        const initial = (previous?.answers ?? submission.answers)[check];
+        const concern = initial?.concern ?? null;
+        const compare = warning => concern === null ? 'N/A' : concern >= 3
+          ? warning ? 'Match: concern' : 'Missed concern' : warning ? 'Possible false alarm' : 'Match: no concern';
+        const range = check === row.metric && row.metric !== 'staff' ? [initial?.minimum ?? null,initial?.maximum ?? null] : null;
+        const lower = ['staff','materials','other_costs','nwc'].includes(row.metric);
+        const boundary = range?.[lower ? 0 : 1];
+        const crosses = cut => Number.isFinite(boundary) ? lower ? boundary < row.percentiles[cut] : boundary > row.percentiles[cut] : null;
+        return {check,metric:row.metric,concern,range,amberOrRed:compare(['Amber','Red'].includes(row.primaryWarning)),
+          redOnly:compare(row.primaryWarning==='Red'), rangeCrossesAmber:crosses(lower?25:75), rangeCrossesRed:crosses(lower?10:90)};
+      })}),
     JSON.stringify(peers),benchmarkVersion]);
   return {identity, rows};
 }

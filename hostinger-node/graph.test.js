@@ -41,7 +41,7 @@ test('peer threshold colours require 30 observations and respect low-tail costs'
   const percentiles = {10:1,25:2,50:3,75:4,90:5};
   const tooSmall = svgFor({benchmark:{count:29,percentiles}});
   assert.ok(!classes(tooSmall).includes('zone-red'));
-  const costs = svgFor({benchmark:{count:30,metric:'staff',percentiles}});
+  const costs = svgFor({benchmark:{count:30,formal:true,metric:'staff',percentiles}});
   const zones = costs.children.filter(item => item.tag === 'rect').map(item=>item.attrs.class);
   assert.deepEqual(zones.slice(0,3),['zone-red','zone-amber','zone-normal']);
 });

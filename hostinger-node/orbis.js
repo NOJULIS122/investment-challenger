@@ -156,9 +156,12 @@ export function comparisons(workbook, plan, withPeers = false) {
   const stated = String(profile['Accounting basis'] ?? '').toLowerCase();
   const basis = ['consolidated','unconsolidated'].includes(stated) ? stated[0].toUpperCase() + stated.slice(1) : null;
   const last = actual.at(-1);
-  const band = bandOf(last.revenue);
+  const first = actual[0];
+  const band = bandOf(first.revenue);
   const mode = databaseStatus().mode;
-  if (!division || !germany || !band) return {mode, rows: []};
+  const target = {division, band:band ?? null, period:`${first.year}–${last.year}`, basis};
+  if (!division || !germany || !band) return {mode, target, rows: [],
+    limitation:'A German target with an identified NACE division and an eligible opening revenue band is required.'};
   const rows = [];
   const metrics = [...Object.keys(fields), ...Object.keys(references)];
   for (const metric of metrics) {
@@ -176,7 +179,13 @@ export function comparisons(workbook, plan, withPeers = false) {
               r.price_basis === price && r.industry === group && r.revenue_group === selectedBand && r.period === window &&
               r.accounting_basis === candidateBasis && r.sample_size >= 30);
           if (!value) continue;
-          const formal = !reference && !wider && end === last.year && group === division && basis === candidateBasis;
+          const limitations = [
+            reference && reference.note,
+            wider && 'Opening revenue band was broadened.',
+            window !== target.period && `Peer period ${window} differs from target period ${target.period}.`,
+            !basis ? 'Target accounting basis is unconfirmed.' : basis !== candidateBasis && 'Accounting bases differ.'
+          ].filter(Boolean);
+          const formal = limitations.length === 0;
           const {percentiles, sample_size: count} = value;
           const seller = plan[metric];
           const low = ['staff','materials'].includes(metric);
@@ -184,7 +193,9 @@ export function comparisons(workbook, plan, withPeers = false) {
             (low ? seller < percentiles[10] : seller > percentiles[90]) ? 'Red' :
             (low ? seller < percentiles[25] : seller > percentiles[75]) ? 'Amber' : 'No percentile warning';
           matched = {metric, reference, price, group, description: catalog.industry_labels[group], band: selectedBand,
-            period: window, basis: candidateBasis, count, percentiles, formal, warning,
+            period: window, basis: candidateBasis, count, percentiles, formal, warning, limitations,
+            primaryThresholdEligible:formal && finite(seller),
+            primaryWarning:formal ? warning : 'Cannot check',
             fallback: wider ? 'Adjacent revenue bands' : end !== last.year ? 'Prior five-year window' : group !== division ? 'Related industry' : 'NACE division'};
           if (withPeers === metric && value.rows) {
             const companyNames = names(value.rows);
@@ -207,5 +218,6 @@ export function comparisons(workbook, plan, withPeers = false) {
       if (matched && basis === candidateBasis) break;
     }
   }
-  return {mode, rows};
+  return {mode, target, rows,
+    limitation:'Formal thresholds require the same opening revenue band, historical window and confirmed accounting basis, in the same NACE division or a defined related-industry group, with at least 30 usable peers for the metric.'};
 }

@@ -175,7 +175,7 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
   const tickLabelY = 96;
   if (cuts.length) {
     const lower=['staff','materials','other_costs','nwc'].includes(benchmark.metric);
-    const ref=Boolean(benchmark.reference);
+    const ref=!benchmark.formal;
     const amber=x(benchmark.percentiles[lower?25:75]), red=x(benchmark.percentiles[lower?10:90]);
     const sections=ref?[[200,730,'reference']]:lower?[[200,red,'red'],[red,amber,'amber'],[amber,730,'normal']]:
       [[200,amber,'normal'],[amber,red,'amber'],[red,730,'red']];
@@ -191,8 +191,13 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
       svg.append(svgNode('text',{x:labelX,y,'text-anchor':'middle',class:'axis-cut'},`P${cut}`),
         svgNode('text',{x:labelX,y:y+12,'text-anchor':'middle',class:'axis-value'},format(benchmark.percentiles[cut])));
     });
-  } else {
-    svg.append(svgNode('rect',{x:200,y:69,width:530,height:12,class:'zone-reference'}));
+  } else if (values.length) {
+    const ticks = [...new Set([low,(low+high)/2,high])];
+    svg.append(svgNode('line',{x1:220,x2:710,y1:69,y2:69,class:'peer-tick'}));
+    ticks.forEach(value=>{
+      svg.append(svgNode('line',{x1:x(value),x2:x(value),y1:69,y2:75,class:'peer-tick'}),
+        svgNode('text',{x:x(value),y:92,'text-anchor':'middle',class:'axis-value'},format(value)));
+    });
   }
   if (referenceBand) {
     const [lo,hi]=referenceBand.values;
@@ -203,7 +208,7 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
       svgNode('text',{x:185,y:y+4,'text-anchor':'end',class:'axis-value'},`HISTORY ${format(lo)}–${format(hi)}`));
   }
   if (revealed && !cuts.length) {
-    svg.append(svgNode('text',{x:380,y:103,'text-anchor':'middle',class:'axis-value'},
+    svg.append(svgNode('text',{x:465,y:114,'text-anchor':'middle',class:'axis-value'},
       'Peer percentiles unavailable for this metric'));
   }
   if (!values.length) {
@@ -212,7 +217,7 @@ function assessmentAxis({key,unit,seller,history,before,after,benchmark,valid,re
 
   [['Seller',seller],['History',history],...extraMarkers].filter(([,value])=>number(value)).forEach(([label,value],index)=>{
     const at=x(value);
-    const labelY=12+index*15;
+    const labelY=12+index*12;
     svg.append(svgNode('line',{x1:at,x2:at,y1:50,y2:68,class:label==='Seller'?'marker-forecast':'marker-history'}),
       svgNode('text',{x:Math.max(90,Math.min(690,at)),y:labelY,'text-anchor':'middle',class:label==='Seller'?'label-forecast':'label-history'},
         `${label} ${format(value)}`));
@@ -277,6 +282,7 @@ function benchmarkCard(data, key, row, showChart = true) {
     comparison && el('p',{class:'comparison-value'},comparison,
       breach ? ` · ${lowerTail ? 'Below' : 'Above'} P${breach}` : null),
     row.reference && el('p',{class:'muted'},row.reference.note),
+    row.limitations?.length && el('p',{class:'muted'},row.limitations.join(' ') + ' Excluded from the primary threshold evaluation.'),
     el('p',{class:'sample'},`${row.description ?? row.group} · €${row.band} · ${row.basis} · ${row.period} · ${count} peers`),
     showChart ? assessmentAxis({key:title,unit,seller:contextOnly ? null : forecast,
       history:historyByMetric[row.metric],benchmark:contextOnly ? {...row,reference:true} : row,
@@ -322,8 +328,8 @@ function answerCard(key, label, title, answer, locked) {
       el('dd',{},minimum == null ? '—' : `${format(minimum)} – ${format(maximum)}`)),
       el('div',{},el('dt',{},'Concern'),el('dd',{},concern == null ? 'N/A' : `${concern} / 5`))) :
       el('div',{class:'answer-inputs'},
-        el('label',{},'Min',number(key+'-min',minimum,label+' minimum')),
-        el('label',{},'Max',number(key+'-max',maximum,label+' maximum')),
+        el('label',{},'Min ('+(config.labels.find(([id])=>id===key)?.[2] ?? '')+')',number(key+'-min',minimum,label+' minimum')),
+        el('label',{},'Max ('+(config.labels.find(([id])=>id===key)?.[2] ?? '')+')',number(key+'-max',maximum,label+' maximum')),
         el('label',{},'Concern',score(key+'-score',concern,label+' concern'))));
 }
 
@@ -489,14 +495,14 @@ function render(data) {
     const contextOnly = ['adjusted_ebitda','downside'].includes(key);
     const mainMetric = {growth:'growth',margin:'margin',staff:'staff',productivity:'productivity',capex:'fixed_assets',nwc:'nwc',cash_flow:'operating_cash_margin',adjusted_ebitda:'margin',downside:'growth'}[key];
     const primaryRow = primaryPeer(benchmarks,mainMetric);
-    const tones = primaryRow ? [signal(primaryRow, contextOnly).tone] : [];
+    const tones = primaryRow?.primaryThresholdEligible ? [signal(primaryRow, contextOnly).tone] : [];
     const priority = tones.includes('red') ? 'red' : tones.includes('amber') ? 'amber' :
       internal.some(item=>item.status === 'Review') ? 'review' : null;
     const formalSignal = benchmarks.some(row=>row.formal && signal(row,contextOnly).tone === priority);
     const marker = priority ? badge(priority === 'red' || priority === 'amber'
       ? formalSignal ? `${priority === 'red' ? 'Red' : 'Amber'} warning` : `Indicative ${priority} signal`
       : 'Review company data',priority) : null;
-    const headline = key === 'asking_price' ? 'Asking EV' : key === 'downside' ? 'Seller scenario not provided' : key === 'staff' ? 'Combined operating costs / revenue' : 'Seller / case';
+    const headline = key === 'asking_price' ? 'Asking EV' : key === 'downside' ? 'Seller scenario not provided' : config.assessmentMetrics[key];
     const value = key === 'staff' ? data.values.operating_costs : key === 'downside' ? null : data.values[key];
     const previousAnswer = data.before?.answers[key];
     const currentAnswer = prior?.answers[key];
@@ -510,7 +516,7 @@ function render(data) {
       return row ? [row] : [];
     });
     if (!isBefore) {
-      const evidence = (key==='growth' || key==='margin') && primaryRow ? primaryRow : primary ? null : primaryRow;
+      const evidence = primaryRow?.primaryThresholdEligible ? primaryRow : null;
       const evidenceStatus = evidence ? signal(evidence,contextOnly) : null;
       const valuationAvailable = key === 'asking_price' && Number.isFinite(data.analysis.valuation.buyer);
       const labelText = valuationAvailable && primary?.status === 'Cannot check' ? 'Multiple calculated' : primary?.status ?? 'Cannot check';
@@ -527,9 +533,9 @@ function render(data) {
       el('div',{class:'check-heading'},el('div',{},el('span',{class:'check-number'},String(i+1).padStart(2,'0')),
         el('h3',{},label)),status),
       el('div',{class:'check-inputs'},
-        el('div',{class:'seller-value'},el('small',{class:key === 'staff' ? 'metric-caption' : null},headline),el('strong',{},amount(value,unit))),
+        el('div',{class:'seller-value'},el('small',{class:'metric-caption'},headline),el('strong',{},amount(value,unit))),
         !isBefore ? answerCard(key,label,legacyCostRange(previousAnswer)?'Saved BEFORE · staff costs only':'Saved BEFORE',previousAnswer,true) : null,
-        answerCard(key,label,isBefore ? 'Your BEFORE assessment' : isComplete ? 'Saved AFTER' : 'Your AFTER assessment',
+        answerCard(key,`${config.assessmentMetrics[key]} (${unit})`,isBefore ? 'Your BEFORE assessment' : isComplete ? 'Saved AFTER' : 'Your AFTER assessment',
           !isComplete && legacyCostRange(currentAnswer) ? {...currentAnswer,minimum:null,maximum:null} : currentAnswer,isComplete)));
     if (!isComplete) {
       const explanation = el('div',{class:'range-notice',hidden:''});
@@ -561,6 +567,8 @@ function render(data) {
     const downsideReport = el('div',{class:'downside-report'});
     if (!isBefore) {
       const content = el('div',{class:'check-findings'});
+      if (!primaryRow?.primaryThresholdEligible) content.append(el('p',{class:'muted'},
+        primaryRow?.limitations?.join(' ') || data.benchmarks?.limitation));
       content.append(el('p',{class:'seller-question'},el('strong',{},'Ask the seller '),data.analysis.questions[key]));
       if (internal.length) content.append(el('div',{class:'findings-grid'},internal.map(internalCard)));
       if (peerLimits[key] && (benchmarks.length || key === 'cash_flow' || key === 'asking_price'))
@@ -634,7 +642,24 @@ function render(data) {
             Number.isFinite(scenario.targetGap) ? scenario.targetGap >= 0 ? 'Met' : 'Below target' : 'Unavailable'],
           ['Scenario plausibility',data.analysis.projected.notices?.length ? 'Review flagged assumptions' : '—',
             scenario.notices?.length ? 'Review flagged assumptions' : '—']]));
-        downsideReport.append(el('p',{class:'muted'},scenario.entryReconciliation == null ? 'Entry debt, equity purchase price and transaction costs are optional. Supply all three to check the financing bridge.' : 'Entry equity plus debt reconciles to the equity purchase price plus transaction costs.'));
+        const bridge = scenario.entryBridge;
+        if (bridge) downsideReport.append(table(['Entry bridge','€k'],[
+          ['Asking enterprise value',bridge.entryEv],['Target net debt',bridge.targetNetDebt],
+          ['Implied equity purchase price',bridge.impliedPurchaseEquity],['Equity purchase price used',bridge.purchasePrice],
+          ['Price difference',bridge.priceDifference],['Sponsor equity',bridge.equity],['Acquisition debt',bridge.entryDebt],
+          ['Transaction costs',bridge.transactionCosts],['Total funding',bridge.funding],['Total uses',bridge.uses],
+          ['Funding less uses',bridge.entryReconciliation]]));
+        if (scenario.gap) downsideReport.append(el('p',{class:'muted'},scenario.gap));
+        if (bridge?.entryReconciliation == null) downsideReport.append(el('p',{class:'muted'},'The financing bridge needs a purchase price, acquisition debt and transaction costs. Enter 0 for explicitly absent debt or costs.'));
+        const comparison = data.finalScenario ? data.finalReturnComparison : data.analysis.returnComparison;
+        if (comparison) {
+          downsideReport.append(el('p',{},'Five-year comparison using the same sponsor equity, entry financing, exit multiple, exit debt and cash, and distributions. Revenue growth and EBITDA margin vary by case.'),
+            table(['Five-year outcome','Seller plan','Downside'],[
+              ['Exit revenue (€k)',comparison.seller.exitRevenue,comparison.downside.exitRevenue],
+              ['Exit EBITDA (€k)',comparison.seller.exitEbitda,comparison.downside.exitEbitda],
+              ['MOIC (×)',comparison.seller.moic,comparison.downside.moic],
+              ['IRR (%)',comparison.seller.irr,comparison.downside.irr]]));
+        }
         if (scenario.notices?.length) downsideReport.append(el('p',{class:'range-notice'},scenario.notices.join(' ')));
         if (data.after?.downsideException) downsideReport.append(el('p',{},'Documented exception · '+data.after.downsideException));
       }
@@ -820,6 +845,13 @@ function render(data) {
   }
   if (data.pending) assessment.prepend(el('p',{class:'card-error'},'Your previous submission is saved locally and awaits Google Sheets confirmation. Submit again to retry the saved answers.'));
   assessment.append(form);
+  if (!isBefore && data.analysis.combinedInterpretation) {
+    const {connections,sellerEvidence} = data.analysis.combinedInterpretation;
+    assessment.insertBefore(detail('How the financial assumptions fit together',el('div',{},
+      connections.map(text=>el('p',{},text)),
+      sellerEvidence.length ? el('div',{},el('strong',{},'Evidence cited by the seller, for verification'),
+        el('ul',{},sellerEvidence.map(text=>el('li',{},text)))) : null)),form);
+  }
   if (!isBefore) assessment.append(detail('Ten-check evidence summary',
     table(['Check','Finding','Evidence','Why it matters'],summaryRows)));
   const annual = detail('Workbook checks and annual calculations',companyReview(data));

@@ -35,10 +35,10 @@ test('browser renders workbook and both assessment stages', {skip:!existsSync(ch
     const send=(method,params={})=>new Promise((resolve,reject)=>{const n=++id; pending.set(n,{resolve,reject}); socket.send(JSON.stringify({id:n,method,params}));});
     const evaluate=async expression=>{const result=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
       if (result.exceptionDetails) throw new Error(result.exceptionDetails.text); return result.result.value;};
-    for (let i=0;i<100 && !await evaluate('document.querySelector("#workbook") !== null');i++) await pause(100);
-    const {root}=await send('DOM.getDocument');
-    const {nodeId}=await send('DOM.querySelector',{nodeId:root.nodeId,selector:'#workbook'});
-    await send('DOM.setFileInputFiles',{nodeId,files:[fileURLToPath(new URL('../examples/fictional-case-a.xlsx',import.meta.url))]});
+    for (let i=0;i<100 && !await evaluate('typeof document.querySelector("#upload")?.onsubmit === "function"');i++) await pause(100);
+    const {result:{objectId}}=await send('Runtime.evaluate',{expression:'document.querySelector("#workbook")'});
+    assert.ok(objectId);
+    await send('DOM.setFileInputFiles',{objectId,files:[fileURLToPath(new URL('../examples/fictional-case-a.xlsx',import.meta.url))]});
     const waitFor=async text=>{for(let i=0;i<100;i++){const status=await evaluate('document.querySelector("#status").textContent');
       if(status===text) return; if (status.includes('Cannot read')) throw new Error(status); await pause(100);} throw new Error(`Waiting for ${text}`);};
     await waitFor('Workbook ready.');
